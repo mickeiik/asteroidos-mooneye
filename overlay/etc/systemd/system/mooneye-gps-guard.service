@@ -1,0 +1,6 @@
+[Unit]
+Description=Turn the GPS off when no program uses it
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/mooneye-gps-guard

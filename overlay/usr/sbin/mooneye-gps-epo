@@ -35,3 +35,12 @@ fi
 chmod 0644 "$tmp"
 mv -f "$tmp" "$DIR/EPO.DAT"
 echo "EPO.DAT updated, $size bytes ($((size / SEGMENT)) segments)"
+
+# mnld (libmnl) opens EPO.DAT at every GPS start and never closes it. While
+# the GPS is off, restart it (android-init does) to drop those handles, old
+# files included.
+M=$(pidof mnld) || exit 0
+if ! ls -l /proc/"$M"/fd 2>/dev/null | grep -q /dev/stpgps; then
+    echo "restarting idle mnld ($M), it held $(ls -l /proc/"$M"/fd | grep -c EPO.DAT) EPO.DAT handles"
+    kill -9 "$M"
+fi

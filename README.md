@@ -95,7 +95,8 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   `hwservicemanager` entry with `LD_PRELOAD` of the SELinux stub, and the stock `*service_contexts` files go to `/`.
   See [Android services](#android-services).
 - Audio: `66-mooneye-audio.rules` gives `/dev/eac` the stock `root:audio 0660`; AsteroidOS left it `root:root 0600`.
-- GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions. See
+- GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions;
+  `mooneye-gps-guard.timer` turns the GPS off when its client died; `mnl.prop` turns the debug log off. See
   [GPS](#gps).
 
 ## NVRAM
@@ -177,6 +178,20 @@ Measured on 2026-12-07, outdoors:
   9 satellites used (13 GPS + 9 GLONASS in view), HDOP 1.21, reported accuracy 4.1 m.
 
 Not measured yet: a cold start with EPO only, and what GPS costs in battery.
+
+`mnld` problems found, and what handles them:
+
+- A client that dies without stopping (crash, `SIGTERM`) leaves the session running: `mnld` keeps `/dev/stpgps`
+  open, so the chip stays on and the driver's `gpswakelock` (taken in `GPS_open`, released in `GPS_close`) stays held,
+  and the watch never suspends. Measured: still held 160 s after `test_gps` got `SIGTERM`; a clean stop releases it
+  within 5 s. `mooneye-gps-guard` (timer, every minute) kills `mnld` when it holds the device and no process has
+  `gps.mooneye.so` loaded; android-init restarts it, the close powers the GPS off and releases the lock.
+- `libmnl` opens `EPO.DAT` at every GPS start and never closes it (15 handles after ~6 sessions, replaced files
+  included). After each download `mooneye-gps-epo` restarts `mnld` if the GPS is off.
+- By default `mnld` writes a debug log to `/data/misc/gps/gpsdebug.log.*`: 8.9 MB in 40 min. The image ships
+  `/data/misc/gps/mnl.prop` with `debug.dbg2file=0`. Other keys it reads: `timeout.sleep`, `timeout.pwroff`,
+  `EPO_enabled`, `BEE_enabled`, `GNSS_MODE`, … (defaults already power off after a clean stop).
+- `kill` (SIGTERM) does not stop `mnld`; `kill -9` does, and android-init restarts it.
 
 ## Bluetooth address
 

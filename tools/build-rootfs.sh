@@ -85,6 +85,7 @@ symlink $W/multi-user.target.wants/mooneye-sshd.service $W/mooneye-sshd.service
 symlink $W/multi-user.target.wants/mooneye-wifi-on.service $W/mooneye-wifi-on.service
 mkdir $W/timers.target.wants
 symlink $W/timers.target.wants/mooneye-gps-epo.timer $W/mooneye-gps-epo.timer
+symlink $W/timers.target.wants/mooneye-gps-guard.timer $W/mooneye-gps-guard.timer
 rm $W/basic.target.wants/android-tools-adbd.service
 symlink $W/usb-moded.service /dev/null
 symlink $W/android-tools-adbd.service /dev/null

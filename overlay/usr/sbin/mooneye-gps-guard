@@ -1,0 +1,21 @@
+#!/bin/sh
+# Turn the GPS off when its client is gone.
+#
+# A program using GPS loads the HAL (gps.mooneye.so), which asks mnld to start.
+# If that program dies without stopping (crash, SIGTERM), mnld never notices:
+# it keeps /dev/stpgps open, so the GPS chip stays on and the driver's
+# "gpswakelock" stays held, and the watch never suspends again.
+#
+# So: if mnld has /dev/stpgps open and no process has the HAL loaded, kill mnld.
+# android-init restarts it; closing the device powers the GPS off and releases
+# the wake lock. Run every minute by mooneye-gps-guard.timer.
+
+M=$(pidof mnld) || exit 0
+ls -l /proc/"$M"/fd 2>/dev/null | grep -q /dev/stpgps || exit 0
+for maps in /proc/[0-9]*/maps; do
+    grep -q gps.mooneye.so "$maps" 2>/dev/null && exit 0
+done
+
+mkdir -p /var/log
+echo "$(date) GPS on with no client: restarting mnld ($M)" >>/var/log/mooneye-gps-guard.log
+kill -9 "$M"
