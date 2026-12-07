@@ -92,9 +92,11 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   driver logs "load manufacture data fail" and makes up a new MAC at each boot, so connman never finds its saved network.
   With it: "Using host-supplied MAC address", the factory MAC `<watch-wifi-address>`, and the record's TX power calibration.
 - Wi-Fi power save: the driver starts with it off (CAM, radio always awake). Once connman has brought `wlan0` up,
-  `mooneye-wifi-on` turns it on with `wifi-powersave` (nl80211, like `iw dev wlan0 set power_save on`; the image has
+  `mooneye-wifi-on` turns it on with `wifi-pm` (nl80211, like `iw dev wlan0 set power_save on`; the image has
   no `iw`). Measured from the PC: idle ping 4 ms average with it off, 115–150 ms average (max ~400 ms) with it on, no
   loss. It survives a connman disconnect/reconnect. Battery gain not measured.
+- Wi-Fi across sleep: see [Wi-Fi and suspend](#wi-fi-and-suspend). `mooneye-wifi-on` also sets wake-on-WLAN
+  "disconnect"; `mooneye-wifi-screen` turns the driver's suspend mode on while the screen is off.
 - Android service managers: `overlay/init.rc` (AsteroidOS's own `/init.rc`, edited) starts `servicemanager` and a new
   `hwservicemanager` entry with `LD_PRELOAD` of the SELinux stub, and the stock `*service_contexts` files go to `/`.
   See [Android services](#android-services).
@@ -102,6 +104,32 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
 - GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions;
   `mooneye-gps-guard.timer` turns the GPS off when its client died; `mnl.prop` turns the debug log off. See
   [GPS](#gps).
+
+## Wi-Fi and suspend
+
+The watch suspends by itself (`/sys/power/autosleep` = `mem`) once the screen is off and no wake lock is held; on the
+cradle it mostly stays awake.
+
+Problem, measured off the cradle on 2026-12-07: the watch stopped answering pings at its first suspend and never came
+back, even after waking it. At suspend the driver sent a deauthentication (`authSendDeauthFrame`) and closed the link
+(`rlmFillSyncCmdParam … N=0 closed`); after resume `wlan0` stayed `NO-CARRIER` while connman still said
+`Connected = True`, so nothing reconnected. Cause: with no wake-on-WLAN configuration, cfg80211 disconnects every
+interface at system suspend (`wiphy_suspend` → `cfg80211_leave_all`). The driver advertises
+`WIPHY_WOWLAN_DISCONNECT | WIPHY_WOWLAN_ANY`, but nothing enabled it.
+
+Fix: `wifi-pm wlan0 wowlan disconnect` (like `iw phy phy0 wowlan enable disconnect`). Same test after: 7 minutes off
+the cradle, link never closed, pings answered throughout.
+
+Second problem: the watch keeps waking. It suspends and resumes up to once a second, woken by the Wi-Fi chip's SDIO
+interrupt (`CPU WAKE UP BY: EINT :0x2000`, then `ksdioirqd` on `msdc1`). Quiet network, no pings from us:
+113 suspend cycles in 2 minutes. Android avoids most of this with the driver's suspend mode (`wlanSetSuspendMode`:
+the firmware drops broadcast/multicast and answers ARP itself), which its wpa_supplicant turns on at screen off with
+the private command `SETSUSPENDMODE 1` (the driver's own early-suspend hook is compiled out). `mtk-wifi-cmd` sends it
+(`SIOCDEVPRIVATE+1`), and `mooneye-wifi-screen` follows mce's `display_status_ind` signal: off → 1, on/dimmed → 0.
+With it: 69 cycles in 2 minutes, with stretches of ~20 s asleep. What still wakes it is not known yet.
+
+Waking by hand from a forced suspend (`autosleep` off, `echo mem > /sys/power/state`) left USB networking down until
+the watch was put back on the cradle; the RTC wake alarm (`/sys/class/rtc/rtc0/wakealarm`) did not wake it.
 
 ## NVRAM
 
@@ -221,7 +249,7 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
 | Bluetooth | good | `hci0` up; MediaTek default address (factory one needs a kernel change); pairing not tried |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
-| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, power save on. Battery cost not measured |
+| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, power save on, stays connected through sleep. Still wakes the watch often; battery cost not measured |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
 | Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
@@ -242,3 +270,6 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
   `/dev/eac` given to the `audio` group, the speaker plays and the microphone records.
 - 2026-12-07: GPS works. `mnld` was never started; with it, the chip heard satellites but had no fix after 2 min
   outside. MediaTek's EPO orbit file, downloaded every 6 h, gave a fix within seconds on the next try.
+- 2026-12-07: Wi-Fi dropped at the first suspend and never came back: cfg80211 disconnects when no wake-on-WLAN is
+  set. With it set, Wi-Fi stays up through sleep. Wake-ups from Wi-Fi traffic cut by ~40% with the driver's
+  screen-off suspend mode. The Bluetooth factory address needs a kernel change.

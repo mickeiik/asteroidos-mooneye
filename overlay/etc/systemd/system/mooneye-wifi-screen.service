@@ -1,0 +1,11 @@
+[Unit]
+Description=Wi-Fi suspend mode follows the screen (drop broadcasts while it is off)
+After=dbus.service mce.service mooneye-wifi-on.service
+
+[Service]
+ExecStart=/usr/sbin/mooneye-wifi-screen
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

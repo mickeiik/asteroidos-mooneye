@@ -1,9 +1,14 @@
 /*
- * Turn Wi-Fi power save on or off (like "iw dev IF set power_save on|off"),
- * or print it. The image has no iw; this speaks nl80211 directly.
+ * Wi-Fi power settings over nl80211; the image has no iw.
  *
- *   wifi-powersave IF            print on/off
- *   wifi-powersave IF on|off     set it
+ *   wifi-pm IF                       print power save state
+ *   wifi-pm IF powersave on|off      like "iw dev IF set power_save on|off"
+ *   wifi-pm IF wowlan disconnect     like "iw phy PHY wowlan enable disconnect"
+ *
+ * Wake-on-WLAN matters even with no useful trigger: without any WoWLAN
+ * configuration, cfg80211 disconnects every interface when the system
+ * suspends (wiphy_suspend -> cfg80211_leave_all), so the watch lost Wi-Fi at
+ * each sleep. The MT6630 driver advertises WIPHY_WOWLAN_DISCONNECT.
  */
 #include <errno.h>
 #include <linux/genetlink.h>
@@ -27,7 +32,8 @@ static void put_attr(struct msg *m, uint16_t type, const void *data, uint16_t le
 	struct nlattr *a = (struct nlattr *)((char *)m + NLMSG_ALIGN(m->n.nlmsg_len));
 	a->nla_type = type;
 	a->nla_len = NLA_HDRLEN + len;
-	memcpy((char *)a + NLA_HDRLEN, data, len);
+	if (len)
+		memcpy((char *)a + NLA_HDRLEN, data, len);
 	m->n.nlmsg_len = NLMSG_ALIGN(m->n.nlmsg_len) + NLA_ALIGN(a->nla_len);
 }
 
@@ -76,7 +82,7 @@ static void init(struct msg *m, uint16_t family, uint8_t cmd, uint16_t flags)
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		fprintf(stderr, "usage: %s IF [on|off]\n", argv[0]);
+		fprintf(stderr, "usage: %s IF [powersave on|off | wowlan disconnect|off]\n", argv[0]);
 		return 2;
 	}
 	uint32_t ifindex = if_nametoindex(argv[1]);
@@ -102,8 +108,28 @@ int main(int argc, char **argv)
 	}
 	uint16_t family = *(uint16_t *)((char *)a + NLA_HDRLEN);
 
-	if (argc >= 3) {
-		uint32_t state = strcmp(argv[2], "on") == 0 ? NL80211_PS_ENABLED : NL80211_PS_DISABLED;
+	if (argc >= 4 && strcmp(argv[2], "wowlan") == 0) {
+		init(&m, family, NL80211_CMD_SET_WOWLAN, NLM_F_ACK);
+		put_attr(&m, NL80211_ATTR_IFINDEX, &ifindex, 4);
+		if (strcmp(argv[3], "disconnect") == 0) {
+			/* nested NL80211_ATTR_WOWLAN_TRIGGERS { NL80211_WOWLAN_TRIG_DISCONNECT (flag) } */
+			struct nlattr *nest = (struct nlattr *)((char *)&m + NLMSG_ALIGN(m.n.nlmsg_len));
+			put_attr(&m, NL80211_ATTR_WOWLAN_TRIGGERS, NULL, 0);
+			put_attr(&m, NL80211_WOWLAN_TRIG_DISCONNECT, NULL, 0);
+			nest->nla_type |= NLA_F_NESTED;
+			nest->nla_len = NLA_HDRLEN + NLA_HDRLEN;
+		}
+		int err = talk(fd, &m, r, sizeof r);
+		if (err != 0) {
+			fprintf(stderr, "set wowlan: %s\n", strerror(-err));
+			return 1;
+		}
+		printf("%s wowlan: %s\n", argv[1], argv[3]);
+		return 0;
+	}
+
+	if (argc >= 4 && strcmp(argv[2], "powersave") == 0) {
+		uint32_t state = strcmp(argv[3], "on") == 0 ? NL80211_PS_ENABLED : NL80211_PS_DISABLED;
 		init(&m, family, NL80211_CMD_SET_POWER_SAVE, NLM_F_ACK);
 		put_attr(&m, NL80211_ATTR_IFINDEX, &ifindex, 4);
 		put_attr(&m, NL80211_ATTR_PS_STATE, &state, 4);

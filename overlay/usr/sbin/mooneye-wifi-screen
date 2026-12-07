@@ -1,0 +1,15 @@
+#!/bin/sh
+# Wi-Fi "suspend mode" follows the screen, as on Android: screen off makes the
+# MT6630 firmware drop broadcast/multicast frames and answer ARP itself, so
+# the watch is not woken for every packet on the network; screen on (or
+# dimmed) brings them back (DHCP, IPv6 router adverts, mDNS).
+#
+# mce sends com.nokia.mce.signal.display_status_ind "on" / "dimmed" / "off".
+
+dbus-monitor --system "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'" |
+while read -r line; do
+    case "$line" in
+    *'string "off"'*) mtk-wifi-cmd wlan0 "SETSUSPENDMODE 1" ;;
+    *'string "on"'* | *'string "dimmed"'*) mtk-wifi-cmd wlan0 "SETSUSPENDMODE 0" ;;
+    esac
+done

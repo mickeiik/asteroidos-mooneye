@@ -4,8 +4,11 @@
 # mooneye. The write fails until 6620_launcher (started by android-init) has
 # brought the combo chip up, so retry for a while. connman takes wlan0 from there.
 #
-# Then power save: the driver starts with it off (always awake, CAM). It is set
-# once connman has brought wlan0 up and survives reconnects.
+# Then, once connman has brought wlan0 up:
+# - power save: the driver starts with it off (always awake, CAM); the setting
+#   survives reconnects.
+# - wake-on-WLAN "disconnect": with no WoWLAN configuration at all, cfg80211
+#   disconnects Wi-Fi at every system suspend, and nothing reconnected it.
 #
 # Log: /var/log/mooneye-wifi-on.log
 
@@ -41,10 +44,11 @@ fi
 i=0
 while [ $i -lt 120 ]; do
     if ip link show wlan0 | grep -q '<[^>]*\bUP\b'; then
-        wifi-powersave wlan0 on
+        wifi-pm wlan0 powersave on
+        wifi-pm wlan0 wowlan disconnect
         exit 0
     fi
     sleep 2
     i=$((i + 2))
 done
-echo "wlan0 not up after ${i}s, power save left off"
+echo "wlan0 not up after ${i}s, power save and wake-on-WLAN left off"
