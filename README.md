@@ -105,7 +105,8 @@ a table at 0x34 of 0x8c-byte entries (flags, offset, size, path), data from 0x20
 It holds `BT_Addr` (64), `WIFI` (512), `WIFI_CUSTOM` (4), `GPS` (52), `FILE_VER`, `AUXADC`, `MD_SBP`.
 
 - Wi-Fi MAC: `<watch-wifi-address>` (used).
-- Bluetooth address in `BT_Addr`: `<watch-bt-address>`. Not used yet: AsteroidOS shows the placeholder `00:00:46:66:20:01`.
+- Bluetooth address in `BT_Addr`: `<watch-bt-address>`. Not used: AsteroidOS shows MediaTek's default
+  `00:00:46:66:20:01`, the same at every boot. See [Bluetooth address](#bluetooth-address).
 - `WIFI` country code is empty, so the driver picks its default power table (index 234).
 
 ## Sensors
@@ -177,13 +178,28 @@ Measured on 2026-12-07, outdoors:
 
 Not measured yet: a cold start with EPO only, and what GPS costs in battery.
 
+## Bluetooth address
+
+Bluetooth runs on the stock kernel's `hci_stp` driver (`hci0`, bus UART) with BlueZ's `bluetoothd`; no Android
+Bluetooth stack. On Wear OS the vendor Bluetooth library sent the NVRAM address to the chip at power-on. Findings:
+
+- The chip takes the MediaTek vendor command `0xFC1A` (`hcitool cmd 0x3f 0x1a <watch-bt-address, byte-reversed>`, address
+  reversed): status 0, and Read BD_ADDR returns the factory address afterwards.
+- The kernel only copies the address while it powers the controller on, and `hciconfig hci0 down`/`up` power-cycles
+  the chip back to `00:00:46:66:20:01`. An address set afterwards never reaches the kernel's copy, which pairing uses.
+- The standard way, BlueZ's "public address" setting, needs a `set_bdaddr` hook in the driver. `probes/bt-public-addr`
+  reports no supported options: the hook is missing. The kernel has no module support, so a module cannot add it.
+  `hci_stp` is not in the published kernel source branch either.
+
+Left as is: the default address is stable across boots, so pairings survive. Fixing it needs our own kernel build.
+
 ## Feature status
 
 | Feature | Port wiki | Here |
 | --- | --- | --- |
 | Display, touch | good | work |
 | Haptics, always-on display, compass | good | not tried |
-| Bluetooth | good | `hci0` up; placeholder address; pairing not tried |
+| Bluetooth | good | `hci0` up; MediaTek default address (factory one needs a kernel change); pairing not tried |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK. Power save is CAM (always on); battery cost not measured |
