@@ -1,10 +1,11 @@
 [Unit]
-Description=Power on the MT6630 Wi-Fi so wlan0 exists
+Description=Power on the MT6630 Wi-Fi so wlan0 exists, then turn on power save
 After=android-init.service
 
 [Service]
-Type=oneshot
-RemainAfterExit=yes
+# simple, not oneshot: the script waits up to 3 min for connman to bring wlan0
+# up, and a oneshot would hold multi-user.target back that long.
+Type=simple
 ExecStart=/usr/sbin/mooneye-wifi-on
 
 [Install]

@@ -4,6 +4,9 @@
 # mooneye. The write fails until 6620_launcher (started by android-init) has
 # brought the combo chip up, so retry for a while. connman takes wlan0 from there.
 #
+# Then power save: the driver starts with it off (always awake, CAM). It is set
+# once connman has brought wlan0 up and survives reconnects.
+#
 # Log: /var/log/mooneye-wifi-on.log
 
 LOG=/var/log/mooneye-wifi-on.log
@@ -17,7 +20,7 @@ i=0
 while [ $i -lt 60 ]; do
     if [ -e /sys/class/net/wlan0 ]; then
         echo "wlan0 present after ${i}s"
-        exit 0
+        break
     fi
     if [ -c /dev/wmtWifi ]; then
         # Factory MAC and calibration; the driver copies them at power-on.
@@ -30,5 +33,18 @@ while [ $i -lt 60 ]; do
     i=$((i + 2))
 done
 
-echo "no wlan0 after ${i}s"
-exit 1
+if [ ! -e /sys/class/net/wlan0 ]; then
+    echo "no wlan0 after ${i}s"
+    exit 1
+fi
+
+i=0
+while [ $i -lt 120 ]; do
+    if ip link show wlan0 | grep -q '<[^>]*\bUP\b'; then
+        wifi-powersave wlan0 on
+        exit 0
+    fi
+    sleep 2
+    i=$((i + 2))
+done
+echo "wlan0 not up after ${i}s, power save left off"

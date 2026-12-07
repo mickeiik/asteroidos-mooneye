@@ -91,6 +91,10 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   (ioctl `WIFI_IOCTL_SET_NVRAM` on `/dev/wmtWifi`, read by `glLoadNvram` in `gen3/os/linux/gl_init.c`). Without it the
   driver logs "load manufacture data fail" and makes up a new MAC at each boot, so connman never finds its saved network.
   With it: "Using host-supplied MAC address", the factory MAC `<watch-wifi-address>`, and the record's TX power calibration.
+- Wi-Fi power save: the driver starts with it off (CAM, radio always awake). Once connman has brought `wlan0` up,
+  `mooneye-wifi-on` turns it on with `wifi-powersave` (nl80211, like `iw dev wlan0 set power_save on`; the image has
+  no `iw`). Measured from the PC: idle ping 4 ms average with it off, 115–150 ms average (max ~400 ms) with it on, no
+  loss. It survives a connman disconnect/reconnect. Battery gain not measured.
 - Android service managers: `overlay/init.rc` (AsteroidOS's own `/init.rc`, edited) starts `servicemanager` and a new
   `hwservicemanager` entry with `LD_PRELOAD` of the SELinux stub, and the stock `*service_contexts` files go to `/`.
   See [Android services](#android-services).
@@ -217,7 +221,7 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
 | Bluetooth | good | `hci0` up; MediaTek default address (factory one needs a kernel change); pairing not tried |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
-| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK. Power save is CAM (always on); battery cost not measured |
+| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, power save on. Battery cost not measured |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
 | Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
