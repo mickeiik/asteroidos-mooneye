@@ -155,9 +155,13 @@ Measured on 2026-12-07, worn: heart rate 70–72 bpm (29 events in 45 s), touch 
 up while walking (52 events), accelerometer ~10 m/s² on Z when flat. After each activation the HAL sends one empty event
 with version 0; sensorfw logs "incorrect event version" for it and drops it. Real events carry version 104.
 
-`sensorfwd` runs with the hybris adaptors, including step counter and HRM. What is missing is above it: the image has no
-QtSensors (the feed has `qtsensors`, `qtsensors-plugins`, `qtsensors-qmlplugins`) and no app or watchface that reads
-heart rate or steps. `asteroid-health` exists on GitHub but is not packaged for mooneye.
+`sensorfwd` runs with the hybris adaptors, including step counter and HRM, and the image has QtSensors 6.11 with its
+sensorfw plugin (`/usr/lib/plugins/sensors/libqtsensors_sensorfw.so`) and the QML module. What is missing is an app or
+watchface that reads heart rate or steps; `asteroid-compass` is the only sensor app in the image. `asteroid-health`
+exists on GitHub but is not packaged for mooneye. There is no QML runner in the image to test the chain headless.
+
+Not on this watch: no light or proximity sensor in the HAL's 41 sensors, no NFC device or driver. The magnetometer
+reads ~900 µT on the cradle (it holds the watch with magnets), so compass tests have to be off the cradle.
 
 Tests that run while the watch is off the cradle: start them with `systemd-run` (logind kills an SSH session's processes
 at logout, `nohup` included) and take a wake lock (`echo name > /sys/power/wake_lock`), or the watch suspends and
@@ -258,7 +262,7 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
 | Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
-| Light sensor, NFC | missing | not tried |
+| Light sensor, NFC | missing | **not present**: no such sensor in the HAL, no NFC device or driver |
 
 ## Log
 
