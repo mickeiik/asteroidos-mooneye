@@ -1,0 +1,11 @@
+[Unit]
+Description=Fixed USB networking for mooneye (replaces usb-moded)
+After=local-fs.target systemd-udevd.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/mooneye-usb-net
+
+[Install]
+WantedBy=multi-user.target

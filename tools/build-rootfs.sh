@@ -1,0 +1,60 @@
+#!/bin/sh
+# Build a patched AsteroidOS rootfs for mooneye from the nightly image:
+# copy it, apply overlay/ and the unit changes below, then make a sparse
+# image to flash with:  fastboot flash userdata images/build/rootfs.simg
+#
+# Needs no root: the ext4 image is edited with debugfs.
+set -eu
+
+HERE=$(cd "$(dirname "$0")/.." && pwd)
+SRC=$HERE/images/asteroidos-nightly/asteroid-image-mooneye.rootfs.ext4
+OUT=$HERE/images/build
+IMG=$OUT/rootfs.ext4
+
+mkdir -p "$OUT"
+cp --reflink=auto "$SRC" "$IMG"
+
+CMDS=$OUT/debugfs.cmds
+: >"$CMDS"
+
+# Every file under overlay/ replaces the one at the same path, owned by root.
+cd "$HERE/overlay"
+find . -type f | sed 's|^\./||' | while read -r f; do
+    mode=$(stat -c %a "$f")
+    # Create missing parent folders, top-down; "mkdir" of an existing one only warns.
+    d=$(dirname "/$f")
+    parents=""
+    while [ "$d" != "/" ]; do
+        parents="$d $parents"
+        d=$(dirname "$d")
+    done
+    for p in $parents; do echo "mkdir $p" >>"$CMDS"; done
+    echo "rm /$f" >>"$CMDS"
+    echo "write $HERE/overlay/$f /$f" >>"$CMDS"
+    echo "sif /$f mode 0100$mode" >>"$CMDS"
+    echo "sif /$f uid 0" >>"$CMDS"
+    echo "sif /$f gid 0" >>"$CMDS"
+done
+
+W=/etc/systemd/system
+cat >>"$CMDS" <<EOF
+symlink $W/multi-user.target.wants/mooneye-usb-net.service $W/mooneye-usb-net.service
+symlink $W/multi-user.target.wants/mooneye-sshd.service $W/mooneye-sshd.service
+rm $W/basic.target.wants/android-tools-adbd.service
+symlink $W/usb-moded.service /dev/null
+symlink $W/android-tools-adbd.service /dev/null
+symlink $W/adbd-prepare.service /dev/null
+EOF
+
+# debugfs reports "file not found" for an rm of a path that is not there; that is fine.
+debugfs -w -f "$CMDS" "$IMG" 2>&1 | grep -vE '^debugfs [0-9]' || true
+
+echo "--- check"
+for p in /usr/sbin/mooneye-usb-net $W/mooneye-usb-net.service /etc/connman/main.conf \
+    $W/multi-user.target.wants/mooneye-usb-net.service $W/usb-moded.service; do
+    debugfs -R "stat $p" "$IMG" 2>/dev/null | head -1 | sed "s|^|$p: |"
+done
+e2fsck -fn "$IMG" >/dev/null && echo "fsck: clean"
+
+python3 -I "$HERE/tools/raw-simg.py" "$IMG" "$OUT/rootfs.simg"
+ls -la "$OUT/rootfs.simg"

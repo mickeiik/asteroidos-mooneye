@@ -1,0 +1,13 @@
+[Unit]
+Description=Second SSH server on port 2222, independent of sshd.socket
+Wants=sshdgenkeys.service
+After=sshdgenkeys.service mooneye-usb-net.service
+
+[Service]
+ExecStartPre=/usr/bin/mkdir -p /var/run/sshd
+ExecStart=/usr/sbin/sshd -D -e -p 2222
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

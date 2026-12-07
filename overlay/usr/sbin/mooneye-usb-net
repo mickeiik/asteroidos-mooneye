@@ -1,0 +1,101 @@
+#!/bin/sh
+# Set up one fixed USB gadget at boot: RNDIS networking, watch at 192.168.2.15,
+# with a DHCP server handing the host 192.168.2.1. Replaces usb-moded, whose
+# mode switches fall back to "charging" on mooneye.
+#
+# Everything it does is written to /var/log/mooneye-usb-net.log.
+
+LOG=/var/log/mooneye-usb-net.log
+mkdir -p /var/log
+exec >>"$LOG" 2>&1
+set -x
+date
+
+NET=192.168.2
+IP=$NET.15
+
+echo "--- state before"
+ls /sys/class/udc
+ls -la /sys/class/android_usb/android0 2>&1
+mount | grep configfs
+ls -la /sys/kernel/config/usb_gadget /config/usb_gadget 2>&1
+for g in /sys/kernel/config/usb_gadget/* /config/usb_gadget/*; do
+    [ -d "$g" ] || continue
+    echo "gadget $g: UDC=$(cat "$g/UDC" 2>&1) id=$(cat "$g/idVendor"):$(cat "$g/idProduct")"
+    ls -la "$g/functions" "$g/configs"/* 2>&1
+done
+
+first_real_udc() {
+    for u in /sys/class/udc/*; do
+        n=${u##*/}
+        case "$n" in *dummy*) continue ;; esac
+        echo "$n"
+        return 0
+    done
+    return 1
+}
+
+setup_android_usb() {
+    A=/sys/class/android_usb/android0
+    echo 0 >$A/enable
+    echo 18D1 >$A/idVendor
+    echo 4EE3 >$A/idProduct
+    echo rndis >$A/functions
+    echo 1 >$A/enable
+}
+
+setup_configfs() {
+    ROOT=/sys/kernel/config
+    if [ ! -d $ROOT/usb_gadget ]; then
+        mount -t configfs none $ROOT
+    fi
+    # Unbind every existing gadget: one UDC serves one gadget.
+    for g in $ROOT/usb_gadget/*; do
+        [ -f "$g/UDC" ] && echo "" >"$g/UDC"
+    done
+    G=$ROOT/usb_gadget/net
+    mkdir -p $G
+    echo 0x18D1 >$G/idVendor
+    echo 0x4EE3 >$G/idProduct
+    mkdir -p $G/strings/0x409
+    echo mooneye >$G/strings/0x409/serialnumber
+    echo AsteroidOS >$G/strings/0x409/manufacturer
+    echo "Ticwatch E" >$G/strings/0x409/product
+    mkdir -p $G/functions/rndis.usb0
+    mkdir -p $G/configs/c.1/strings/0x409
+    echo rndis >$G/configs/c.1/strings/0x409/configuration
+    ln -sf $G/functions/rndis.usb0 $G/configs/c.1/
+    first_real_udc >$G/UDC
+}
+
+if [ -f /sys/class/android_usb/android0/enable ]; then
+    echo "--- using android_usb"
+    setup_android_usb
+else
+    echo "--- using configfs"
+    setup_configfs
+fi
+
+sleep 2
+ip link
+
+for IF in rndis0 usb0 eth0; do
+    ip address add $IP/24 dev $IF || continue
+    ip link set $IF up
+    cat >/run/udhcpd-usb.conf <<EOF
+interface $IF
+start $NET.1
+end $NET.1
+max_leases 1
+option subnet 255.255.255.0
+lease_file /run/udhcpd-usb.leases
+pidfile /run/udhcpd-usb.pid
+EOF
+    : >/run/udhcpd-usb.leases
+    udhcpd /run/udhcpd-usb.conf
+    echo "--- network up on $IF"
+    break
+done
+
+ip addr
+echo "--- done"
