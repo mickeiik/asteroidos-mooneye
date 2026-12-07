@@ -24,12 +24,15 @@ first, and the integration is chosen afterwards from what actually works.
 | --- | --- |
 | `overlay/` | files copied into the AsteroidOS rootfs, replacing the nightly's |
 | `native/` | C sources, built by `build-rootfs.sh` into static ARM binaries in `/usr/sbin` (zig, pinned in `mise.toml`) |
+| `native/bionic/` | C sources built into libc-free `.so` files that Android's linker can preload, in `/usr/libexec/hal-droid/system/lib` |
+| `probes/` | test programs run by hand on the watch, not in the image; each file says how to build it |
 | `tools/build-rootfs.sh` | nightly rootfs + `overlay/` + `native/` + `images/nvram/` + unit changes → `images/build/rootfs.simg` (no root needed, uses debugfs) |
+| `tools/extract-stock-contexts.py` | pulls the SELinux `*service_contexts` files out of the stock `boot` backup into `images/stock-contexts/` |
 | `tools/extract-nvram.py` | pulls the factory files (`WIFI`, `BT_Addr`, `GPS`, …) out of the `nvram` partition backup into `images/nvram/` |
 | `tools/raw-simg.py` | wraps the ext4 in a one-RAW-chunk sparse image; the bootloader refuses FILL chunks |
 | `tools/preloader-fastboot.py` | puts the watch in fastboot from power-on, no adb or swipe needed |
 | `tools/backup-partitions.sh` | copies every partition except `userdata` to `backup/<date>/`, checked by sha256 |
-| `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM files and the kernel source; not in git |
+| `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM and stock context files, and the kernel source; not in git |
 
 ## Everyday commands
 
@@ -46,10 +49,11 @@ Other ways: `adb reboot bootloader` from Wear OS. The documented diagonal swipe 
 
 From AsteroidOS: `ssh watch 'echo | sudo -S systemctl reboot --reboot-argument=bootloader'` lands in fastboot directly.
 
-Build, flash and boot (the extract step is needed once, after a fresh clone):
+Build, flash and boot (the extract steps are needed once, after a fresh clone):
 
 ```bash
 python3 -I tools/extract-nvram.py backup/2026-12-07/nvram.img images/nvram
+python3 -I tools/extract-stock-contexts.py backup/2026-12-07/boot.img images/stock-contexts
 ./tools/build-rootfs.sh
 fastboot flash userdata images/build/rootfs.simg
 fastboot boot images/asteroidos-nightly/asteroid-mooneye-boot.img
@@ -87,6 +91,10 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   (ioctl `WIFI_IOCTL_SET_NVRAM` on `/dev/wmtWifi`, read by `glLoadNvram` in `gen3/os/linux/gl_init.c`). Without it the
   driver logs "load manufacture data fail" and makes up a new MAC at each boot, so connman never finds its saved network.
   With it: "Using host-supplied MAC address", the factory MAC `<watch-wifi-address>`, and the record's TX power calibration.
+- Android service managers: `overlay/init.rc` (AsteroidOS's own `/init.rc`, edited) starts `servicemanager` and a new
+  `hwservicemanager` entry with `LD_PRELOAD` of the SELinux stub, and the stock `*service_contexts` files go to `/`.
+  See [Android services](#android-services).
+- Audio: `66-mooneye-audio.rules` gives `/dev/eac` the stock `root:audio 0660`; AsteroidOS left it `root:root 0600`.
 
 ## NVRAM
 
@@ -98,6 +106,52 @@ It holds `BT_Addr` (64), `WIFI` (512), `WIFI_CUSTOM` (4), `GPS` (52), `FILE_VER`
 - Bluetooth address in `BT_Addr`: `<watch-bt-address>`. Not used yet: AsteroidOS shows the placeholder `00:00:46:66:20:01`.
 - `WIFI` country code is empty, so the driver picks its default power table (index 234).
 
+## Sensors
+
+The CyWee sensor hub HAL (`sensors.cywee.so`, passthrough) lists 41 sensors, among them accelerometer, gyroscope,
+magnetometer, heart rate (handle 4), heart rate touch (5), step detector (14), step counter (15), significant motion,
+tilt and wrist tilt (27). `probes/sensor-probe` reads them through libhybris like sensorfw does (stop `sensorfwd` first).
+
+Measured on 2026-12-07, worn: heart rate 70–72 bpm (29 events in 45 s), touch reports 1.0 on skin, step counter counts
+up while walking (52 events), accelerometer ~10 m/s² on Z when flat. After each activation the HAL sends one empty event
+with version 0; sensorfw logs "incorrect event version" for it and drops it. Real events carry version 104.
+
+`sensorfwd` runs with the hybris adaptors, including step counter and HRM. What is missing is above it: the image has no
+QtSensors (the feed has `qtsensors`, `qtsensors-plugins`, `qtsensors-qmlplugins`) and no app or watchface that reads
+heart rate or steps. `asteroid-health` exists on GitHub but is not packaged for mooneye.
+
+Tests that run while the watch is off the cradle: start them with `systemd-run` (logind kills an SSH session's processes
+at logout, `nohup` included) and take a wake lock (`echo name > /sys/power/wake_lock`), or the watch suspends and
+freezes them. While suspended the watch is off Wi-Fi.
+
+## Android services
+
+AsteroidOS's `/init.rc` (android-init) starts `servicemanager` and `vndservicemanager`; both abort, and there is no
+`hwservicemanager` and no `logd` binary. Causes: the `*service_contexts` files are missing (they are in the stock boot
+ramdisk) and the kernel runs `selinux=0`, so `getcon()` fails. With the stock files at `/` and
+`native/bionic/libselinux_stubs.c` preloaded, `servicemanager` and `hwservicemanager` run; both are in the image now.
+`vndservicemanager` still aborts and restarts in a loop; nothing found needs it yet.
+
+The sensors, audio and GPS HALs are passthrough (no `*-service` in `/vendor/bin/hw`). Sensors work without the
+managers; the audio HAL does not (see [Audio](#audio)).
+
+## Audio
+
+PulseAudio uses the MediaTek HAL (`audio.primary`) through `module-droid-card`: `sink.primary` (speaker) and
+`source.droid` (microphone). On the plain nightly it never works, for two reasons:
+
+- Opening the HAL never returns while `servicemanager` is down: PulseAudio sat in `hrtimer_nanosleep` right after
+  "Loaded hw module audio.primary", systemd killed it at the 90 s start timeout, and it started over.
+- `/dev/eac` is `root:root 0600`, so the HAL, running in PulseAudio as `ceres`, cannot open it. Output is silent and
+  the microphone returns exact zeros.
+
+Checked on 2026-12-07: with both fixes applied by hand, the notification sound played on the speaker (heard) and a
+6 s microphone recording had room noise around 480 RMS with peaks up to 29597 where we tapped or spoke. After a
+reboot with the image's files, the managers, `/dev/eac` and PulseAudio came up on their own and the microphone again
+recorded room noise (~500–600 RMS). The image has no
+`paplay`; `pactl upload-sample` + `pactl play-sample` play a file, and `gst-launch-1.0 pulsesrc device=source.droid
+... ! wavenc ! filesink` records.
+
 ## Feature status
 
 | Feature | Port wiki | Here |
@@ -108,8 +162,8 @@ It holds `BT_Addr` (64), `WIFI` (512), `WIFI_CUSTOM` (4), `GPS` (52), `FILE_VER`
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK. Power save is CAM (always on); battery cost not measured |
-| Microphone, speaker | bad | not tried |
-| Steps, heart rate | bad / missing | not tried |
+| Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
+| Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
 | GPS | bad | not tried |
 | Light sensor, NFC | missing | not tried |
 
@@ -121,3 +175,8 @@ It holds `BT_Addr` (64), `WIFI` (512), `WIFI_CUSTOM` (4), `GPS` (52), `FILE_VER`
 - 2026-12-07: Wi-Fi up with `echo 1 > /dev/wmtWifi`. Its MAC changed at each boot, so connman never reconnected. Found
   the NVRAM handover in the driver source and the factory record in the `nvram` partition; with it Wi-Fi keeps the
   factory MAC and reconnects after a reboot. Android's `servicemanager` aborts at start (signal 6), seen in dmesg.
+- 2026-12-07: service managers abort on missing SELinux context files and `selinux=0`; a stub gets two of three
+  running, but the HALs that matter are passthrough. Heart rate, touch, step counter and accelerometer deliver data
+  through the HAL. PulseAudio runs but logs "failed to write stream (-1)" in a loop.
+- 2026-12-07: audio works. The HAL open waits for `servicemanager`; with the managers started from `/init.rc` and
+  `/dev/eac` given to the `audio` group, the speaker plays and the microphone records.

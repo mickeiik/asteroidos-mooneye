@@ -31,6 +31,25 @@ for c in "$HERE"/native/*.c; do
     echo "built $bin"
 done
 
+# native/bionic/*.c → shared objects loadable by Android's bionic linker (no libc).
+LIBDIR=$STAGE/usr/libexec/hal-droid/system/lib
+mkdir -p "$LIBDIR"
+for c in "$HERE"/native/bionic/*.c; do
+    so=$(basename "$c" .c).so
+    (cd "$HERE" && mise exec -- zig cc -target arm-linux-musleabi -mcpu=cortex_a7 -Os -shared -fPIC \
+        -nostdlib -Wl,-soname,"$so" -o "$LIBDIR/$so" "$c")
+    chmod 0644 "$LIBDIR/$so"
+    echo "built $so"
+done
+
+# SELinux service contexts from the stock boot ramdisk, from tools/extract-stock-contexts.py.
+if [ -d "$HERE/images/stock-contexts" ]; then
+    cp "$HERE"/images/stock-contexts/* "$STAGE/"
+    chmod 0644 "$STAGE"/*_contexts
+else
+    echo "warning: no images/stock-contexts; servicemanager will abort and there will be no audio" >&2
+fi
+
 # This watch's factory NVRAM files, from tools/extract-nvram.py.
 if [ -d "$HERE/images/nvram" ]; then
     mkdir -p "$STAGE/usr/share/mooneye/nvram"
@@ -76,7 +95,8 @@ debugfs -w -f "$CMDS" "$IMG" 2>&1 | grep -vE '^debugfs [0-9]' || true
 echo "--- check"
 for p in /usr/sbin/mooneye-usb-net $W/mooneye-usb-net.service /etc/connman/main.conf \
     $W/multi-user.target.wants/mooneye-usb-net.service $W/usb-moded.service \
-    /usr/sbin/wmt-wifi-nvram /usr/share/mooneye/nvram/WIFI; do
+    /usr/sbin/wmt-wifi-nvram /usr/share/mooneye/nvram/WIFI /init.rc /plat_service_contexts \
+    /usr/libexec/hal-droid/system/lib/libselinux_stubs.so /etc/udev/rules.d/66-mooneye-audio.rules; do
     debugfs -R "stat $p" "$IMG" 2>/dev/null | head -1 | sed "s|^|$p: |"
 done
 e2fsck -fn "$IMG" >/dev/null && echo "fsck: clean"

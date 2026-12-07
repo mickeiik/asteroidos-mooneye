@@ -1,0 +1,4 @@
+# MT2601 audio device. The stock ueventd.rc gives it root:audio 0660; AsteroidOS
+# leaves it root:root 0600, so PulseAudio (user ceres, group audio) gets
+# nothing: no sound out and an all-zero microphone.
+KERNEL=="eac", GROUP="audio", MODE="0660"
