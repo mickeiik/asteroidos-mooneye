@@ -254,7 +254,8 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
 | Feature | Port wiki | Here |
 | --- | --- | --- |
 | Display, touch | good | work |
-| Haptics, always-on display, compass | good | not tried |
+| Haptics | good | **works**: `/sys/class/timed_output/vibrator`, felt on 2026-12-07 |
+| Always-on display, compass | good | compass HAL sensors present; app not tried off the cradle. Always-on display not tried |
 | Bluetooth | good | `hci0` up; MediaTek default address (factory one needs a kernel change); pairing not tried |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
