@@ -160,6 +160,12 @@ sensorfw plugin (`/usr/lib/plugins/sensors/libqtsensors_sensorfw.so`) and the QM
 watchface that reads heart rate or steps; `asteroid-compass` is the only sensor app in the image. `asteroid-health`
 exists on GitHub but is not packaged for mooneye. There is no QML runner in the image to test the chain headless.
 
+Compass: sensorfw's compass chain plugin (`libcompasschain-qt6.so`) uses classes from four other plugins
+(magcalibrationchain, downsamplefilter, avgaccfilter, declinationfilter) without linking to them, so it failed to
+load (`undefined symbol: _ZN19MagCalibrationChain16resetCalibrationEv`) and `asteroid-compass` showed no heading.
+`sensorfwd.service.d/mooneye-compass.conf` preloads those four libraries. Checked on 2026-12-07: every sensorfw
+plugin with hardware behind it now loads, and the compass needle follows north off the cradle.
+
 Not on this watch: no light or proximity sensor in the HAL's 41 sensors, no NFC device or driver. The magnetometer
 reads ~900 µT on the cradle (it holds the watch with magnets), so compass tests have to be off the cradle.
 
@@ -255,7 +261,8 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
 | --- | --- | --- |
 | Display, touch | good | work |
 | Haptics | good | **works**: `/sys/class/timed_output/vibrator`, felt on 2026-12-07 |
-| Always-on display, compass | good | compass HAL sensors present; app not tried off the cradle. Always-on display not tried |
+| Compass | good | **works** with our overlay (sensorfw plugin link fix); needle follows north off the cradle |
+| Always-on display | good | not tried |
 | Bluetooth | good | `hci0` up; MediaTek default address (factory one needs a kernel change); pairing not tried |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
@@ -283,3 +290,5 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
 - 2026-12-07: Wi-Fi dropped at the first suspend and never came back: cfg80211 disconnects when no wake-on-WLAN is
   set. With it set, Wi-Fi stays up through sleep. Wake-ups from Wi-Fi traffic cut by ~40% with the driver's
   screen-off suspend mode. The Bluetooth factory address needs a kernel change.
+- 2026-12-07: `vndservicemanager` disabled (restart loop), `/dev/pts` fstab line fixed (boot no longer "degraded"),
+  haptics checked, compass fixed (sensorfw plugin link error).
