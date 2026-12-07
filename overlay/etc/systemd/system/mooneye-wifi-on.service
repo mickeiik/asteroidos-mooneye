@@ -1,0 +1,11 @@
+[Unit]
+Description=Power on the MT6630 Wi-Fi so wlan0 exists
+After=android-init.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/mooneye-wifi-on
+
+[Install]
+WantedBy=multi-user.target

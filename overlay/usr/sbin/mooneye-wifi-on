@@ -1,0 +1,34 @@
+#!/bin/sh
+# Power on the MT6630 Wi-Fi: writing 1 to /dev/wmtWifi makes the built-in
+# driver load its firmware and create wlan0. Nothing in AsteroidOS does this on
+# mooneye. The write fails until 6620_launcher (started by android-init) has
+# brought the combo chip up, so retry for a while. connman takes wlan0 from there.
+#
+# Log: /var/log/mooneye-wifi-on.log
+
+LOG=/var/log/mooneye-wifi-on.log
+# 512-byte Wi-Fi record from this watch's nvram partition (tools/extract-nvram.py).
+NVRAM=/usr/share/mooneye/nvram/WIFI
+mkdir -p /var/log
+exec >>"$LOG" 2>&1
+date
+
+i=0
+while [ $i -lt 60 ]; do
+    if [ -e /sys/class/net/wlan0 ]; then
+        echo "wlan0 present after ${i}s"
+        exit 0
+    fi
+    if [ -c /dev/wmtWifi ]; then
+        # Factory MAC and calibration; the driver copies them at power-on.
+        if [ -f "$NVRAM" ]; then
+            wmt-wifi-nvram "$NVRAM" || echo "nvram push failed, the driver will make up a MAC"
+        fi
+        echo 1 >/dev/wmtWifi && echo "wmtWifi write ok at ${i}s"
+    fi
+    sleep 2
+    i=$((i + 2))
+done
+
+echo "no wlan0 after ${i}s"
+exit 1

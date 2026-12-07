@@ -23,11 +23,13 @@ first, and the integration is chosen afterwards from what actually works.
 | Path | What |
 | --- | --- |
 | `overlay/` | files copied into the AsteroidOS rootfs, replacing the nightly's |
-| `tools/build-rootfs.sh` | nightly rootfs + `overlay/` + unit changes → `images/build/rootfs.simg` (no root needed, uses debugfs) |
+| `native/` | C sources, built by `build-rootfs.sh` into static ARM binaries in `/usr/sbin` (zig, pinned in `mise.toml`) |
+| `tools/build-rootfs.sh` | nightly rootfs + `overlay/` + `native/` + `images/nvram/` + unit changes → `images/build/rootfs.simg` (no root needed, uses debugfs) |
+| `tools/extract-nvram.py` | pulls the factory files (`WIFI`, `BT_Addr`, `GPS`, …) out of the `nvram` partition backup into `images/nvram/` |
 | `tools/raw-simg.py` | wraps the ext4 in a one-RAW-chunk sparse image; the bootloader refuses FILL chunks |
 | `tools/preloader-fastboot.py` | puts the watch in fastboot from power-on, no adb or swipe needed |
 | `tools/backup-partitions.sh` | copies every partition except `userdata` to `backup/<date>/`, checked by sha256 |
-| `images/`, `backup/` | downloads, builds and backups; not in git |
+| `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM files and the kernel source; not in git |
 
 ## Everyday commands
 
@@ -42,9 +44,12 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="0e8d", ATTRS{idProduct}=="2000", TAG+="uacce
 
 Other ways: `adb reboot bootloader` from Wear OS. The documented diagonal swipe at power-on did not work for us.
 
-Build, flash and boot:
+From AsteroidOS: `ssh watch 'echo | sudo -S systemctl reboot --reboot-argument=bootloader'` lands in fastboot directly.
+
+Build, flash and boot (the extract step is needed once, after a fresh clone):
 
 ```bash
+python3 -I tools/extract-nvram.py backup/2026-12-07/nvram.img images/nvram
 ./tools/build-rootfs.sh
 fastboot flash userdata images/build/rootfs.simg
 fastboot boot images/asteroidos-nightly/asteroid-mooneye-boot.img
@@ -75,6 +80,23 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
 - connman ignores `usb*` and `rndis*`.
 - A second sshd on port 2222. The first try ordered `mooneye-usb-net` before `sshd.socket`; port 22 stayed closed. Not
   confirmed that the ordering was the cause, as both changes went in at once.
+- Wi-Fi: the MT6630 driver is built into the kernel and only needs `echo 1 > /dev/wmtWifi` after `6620_launcher`
+  (started by android-init) has brought the combo chip up. Nothing in AsteroidOS does that write; `mooneye-wifi-on`
+  does, at boot. connman handles the rest. Log: `/var/log/mooneye-wifi-on.log`.
+- Wi-Fi factory data: before power-on, `wmt-wifi-nvram` hands the driver this watch's 512-byte `WIFI` NVRAM record
+  (ioctl `WIFI_IOCTL_SET_NVRAM` on `/dev/wmtWifi`, read by `glLoadNvram` in `gen3/os/linux/gl_init.c`). Without it the
+  driver logs "load manufacture data fail" and makes up a new MAC at each boot, so connman never finds its saved network.
+  With it: "Using host-supplied MAC address", the factory MAC `<watch-wifi-address>`, and the record's TX power calibration.
+
+## NVRAM
+
+`nvdata` is all zeros on this watch. The factory data is in the `nvram` partition, a MediaTek NVRAM backup region:
+a table at 0x34 of 0x8c-byte entries (flags, offset, size, path), data from 0x20000, each size 2 bytes over the file.
+It holds `BT_Addr` (64), `WIFI` (512), `WIFI_CUSTOM` (4), `GPS` (52), `FILE_VER`, `AUXADC`, `MD_SBP`.
+
+- Wi-Fi MAC: `<watch-wifi-address>` (used).
+- Bluetooth address in `BT_Addr`: `<watch-bt-address>`. Not used yet: AsteroidOS shows the placeholder `00:00:46:66:20:01`.
+- `WIFI` country code is empty, so the driver picks its default power table (index 234).
 
 ## Feature status
 
@@ -82,10 +104,10 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
 | --- | --- | --- |
 | Display, touch | good | work |
 | Haptics, always-on display, compass | good | not tried |
-| Bluetooth | good | not tried |
+| Bluetooth | good | `hci0` up; placeholder address; pairing not tried |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
-| Wi-Fi | bad | not tried |
+| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK. Power save is CAM (always on); battery cost not measured |
 | Microphone, speaker | bad | not tried |
 | Steps, heart rate | bad / missing | not tried |
 | GPS | bad | not tried |
@@ -96,3 +118,6 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
 - 2026-12-07: unlocked the bootloader. The nightly booted, but no USB mode held. Patched the rootfs for fixed RNDIS + SSH;
   first flash failed ("Unknown chunk type", img2simg FILL chunks), fixed with one RAW chunk. SSH works. Found the
   preloader `FASTBOOT` handshake. Backed up all partitions except `userdata`.
+- 2026-12-07: Wi-Fi up with `echo 1 > /dev/wmtWifi`. Its MAC changed at each boot, so connman never reconnected. Found
+  the NVRAM handover in the driver source and the factory record in the `nvram` partition; with it Wi-Fi keeps the
+  factory MAC and reconnects after a reboot. Android's `servicemanager` aborts at start (signal 6), seen in dmesg.

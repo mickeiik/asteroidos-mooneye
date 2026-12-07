@@ -17,8 +17,31 @@ cp --reflink=auto "$SRC" "$IMG"
 CMDS=$OUT/debugfs.cmds
 : >"$CMDS"
 
-# Every file under overlay/ replaces the one at the same path, owned by root.
-cd "$HERE/overlay"
+# Stage: overlay/, plus what is built or specific to this watch (not in git).
+STAGE=$OUT/stage
+rm -rf "$STAGE"
+cp -a "$HERE/overlay" "$STAGE"
+
+# native/*.c → static ARM binaries in /usr/sbin (zig from mise.toml).
+mkdir -p "$STAGE/usr/sbin"
+for c in "$HERE"/native/*.c; do
+    bin=$(basename "$c" .c)
+    (cd "$HERE" && mise exec -- zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -Os -static \
+        -o "$STAGE/usr/sbin/$bin" "$c")
+    echo "built $bin"
+done
+
+# This watch's factory NVRAM files, from tools/extract-nvram.py.
+if [ -d "$HERE/images/nvram" ]; then
+    mkdir -p "$STAGE/usr/share/mooneye/nvram"
+    cp "$HERE"/images/nvram/* "$STAGE/usr/share/mooneye/nvram/"
+    chmod 0644 "$STAGE"/usr/share/mooneye/nvram/*
+else
+    echo "warning: no images/nvram; Wi-Fi will get a new MAC at every boot" >&2
+fi
+
+# Every staged file replaces the one at the same path, owned by root.
+cd "$STAGE"
 find . -type f | sed 's|^\./||' | while read -r f; do
     mode=$(stat -c %a "$f")
     # Create missing parent folders, top-down; "mkdir" of an existing one only warns.
@@ -30,7 +53,7 @@ find . -type f | sed 's|^\./||' | while read -r f; do
     done
     for p in $parents; do echo "mkdir $p" >>"$CMDS"; done
     echo "rm /$f" >>"$CMDS"
-    echo "write $HERE/overlay/$f /$f" >>"$CMDS"
+    echo "write $STAGE/$f /$f" >>"$CMDS"
     echo "sif /$f mode 0100$mode" >>"$CMDS"
     echo "sif /$f uid 0" >>"$CMDS"
     echo "sif /$f gid 0" >>"$CMDS"
@@ -40,6 +63,7 @@ W=/etc/systemd/system
 cat >>"$CMDS" <<EOF
 symlink $W/multi-user.target.wants/mooneye-usb-net.service $W/mooneye-usb-net.service
 symlink $W/multi-user.target.wants/mooneye-sshd.service $W/mooneye-sshd.service
+symlink $W/multi-user.target.wants/mooneye-wifi-on.service $W/mooneye-wifi-on.service
 rm $W/basic.target.wants/android-tools-adbd.service
 symlink $W/usb-moded.service /dev/null
 symlink $W/android-tools-adbd.service /dev/null
@@ -51,7 +75,8 @@ debugfs -w -f "$CMDS" "$IMG" 2>&1 | grep -vE '^debugfs [0-9]' || true
 
 echo "--- check"
 for p in /usr/sbin/mooneye-usb-net $W/mooneye-usb-net.service /etc/connman/main.conf \
-    $W/multi-user.target.wants/mooneye-usb-net.service $W/usb-moded.service; do
+    $W/multi-user.target.wants/mooneye-usb-net.service $W/usb-moded.service \
+    /usr/sbin/wmt-wifi-nvram /usr/share/mooneye/nvram/WIFI; do
     debugfs -R "stat $p" "$IMG" 2>/dev/null | head -1 | sed "s|^|$p: |"
 done
 e2fsck -fn "$IMG" >/dev/null && echo "fsck: clean"
