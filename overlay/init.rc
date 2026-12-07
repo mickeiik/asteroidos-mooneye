@@ -47,8 +47,13 @@ service gralloc-2-0 /vendor/bin/hw/android.hardware.graphics.allocator@2.0-servi
 service memtrack-hal-1-0 /vendor/bin/hw/android.hardware.memtrack@1.0-service
     class core
 
+# mooneye: disabled. It aborts at start (SELinux service contexts with
+# selinux=0, even with the stub) and android-init restarted it every ~5 s
+# forever. Nothing here uses /dev/vndbinder (only vndservice and the media OMX
+# service, neither started).
 service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
     class core
+    disabled
     writepid /dev/cpuset/system-background/tasks
 
 service ril-daemon /vendor/bin/hw/rild

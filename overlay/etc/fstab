@@ -1,0 +1,14 @@
+# stock fstab - you probably want to override this with a machine specific one
+
+/dev/root            /                    auto       defaults              1  1
+proc                 /proc                proc       defaults              0  0
+# mooneye: /dev/pts is mounted before systemd as "none"; systemd-remount-fs failed
+# on this line because of the name, and because this kernel rejects ptmxmode
+# (no CONFIG_DEVPTS_MULTIPLE_INSTANCES).
+none                 /dev/pts             devpts     mode=0620,gid=5      0  0
+tmpfs                /run                 tmpfs      mode=0755,nodev,nosuid,strictatime 0  0
+tmpfs                /var/volatile        tmpfs      defaults              0  0
+
+# uncomment this if your device has a SD/MMC/Transflash slot
+#/dev/mmcblk0p1       /media/card          auto       defaults,sync,noauto  0  0
+

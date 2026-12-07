@@ -100,6 +100,9 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
 - Android service managers: `overlay/init.rc` (AsteroidOS's own `/init.rc`, edited) starts `servicemanager` and a new
   `hwservicemanager` entry with `LD_PRELOAD` of the SELinux stub, and the stock `*service_contexts` files go to `/`.
   See [Android services](#android-services).
+- `/etc/fstab`: `systemd-remount-fs` failed at every boot (system "degraded"). `/dev/pts` is mounted before systemd
+  as `none`, and this kernel rejects `ptmxmode` (no `CONFIG_DEVPTS_MULTIPLE_INSTANCES`); the line is now
+  `none /dev/pts devpts mode=0620,gid=5`.
 - Audio: `66-mooneye-audio.rules` gives `/dev/eac` the stock `root:audio 0660`; AsteroidOS left it `root:root 0600`.
 - GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions;
   `mooneye-gps-guard.timer` turns the GPS off when its client died; `mnl.prop` turns the debug log off. See
@@ -166,7 +169,9 @@ AsteroidOS's `/init.rc` (android-init) starts `servicemanager` and `vndservicema
 `hwservicemanager` and no `logd` binary. Causes: the `*service_contexts` files are missing (they are in the stock boot
 ramdisk) and the kernel runs `selinux=0`, so `getcon()` fails. With the stock files at `/` and
 `native/bionic/libselinux_stubs.c` preloaded, `servicemanager` and `hwservicemanager` run; both are in the image now.
-`vndservicemanager` still aborts and restarts in a loop; nothing found needs it yet.
+`vndservicemanager` still aborts, even with the stub (vendor service contexts), and android-init restarted it every
+~5 s forever. Only `vndservice` and the media OMX service use `/dev/vndbinder`, and neither runs, so our `/init.rc`
+marks it `disabled`.
 
 The sensors, audio and GPS HALs are passthrough (no `*-service` in `/vendor/bin/hw`). Sensors work without the
 managers; the audio HAL does not (see [Audio](#audio)).
