@@ -2,6 +2,10 @@ on init
     load_all_props
     setprop ro.board.platform mt2601
     chown system root /sys/class/timed_output/vibrator/enable
+    # mooneye: folders mnld uses (stock init.mooneye.rc creates them)
+    mkdir /data/gps_mnl 0771 root system
+    mkdir /data/agps_supl 0771 root system
+    mkdir /data/misc/gps 0770 root system
     class_start core
 
 service logd /system/bin/logd
@@ -50,3 +54,9 @@ service vndservicemanager /vendor/bin/vndservicemanager /dev/vndbinder
 service ril-daemon /vendor/bin/hw/rild
     class core
     capabilities BLOCK_SUSPEND NET_ADMIN NET_RAW
+
+# mooneye: MediaTek GPS daemon, from the stock /vendor/etc/init/mnld.rc. Stock
+# runs it as user gps, but /dev/gps and /dev/stpgps are root-only here. It
+# creates /data/gps_mnl/hal2mnld, which the GPS HAL (gps.mooneye.so) talks to.
+service mnld /vendor/bin/mnld
+    class core

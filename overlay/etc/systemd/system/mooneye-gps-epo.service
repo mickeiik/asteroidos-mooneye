@@ -1,0 +1,10 @@
+[Unit]
+Description=Download GPS orbit predictions (EPO) for mnld
+# No network-online.target: that waits on systemd-networkd, and connman runs
+# Wi-Fi here, so it never comes. Failing and retrying covers being offline.
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/mooneye-gps-epo
+Restart=on-failure
+RestartSec=15min

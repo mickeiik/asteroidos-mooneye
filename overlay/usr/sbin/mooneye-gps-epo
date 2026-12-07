@@ -1,0 +1,37 @@
+#!/bin/sh
+# Fetch MediaTek's EPO file (predicted GPS + GLONASS orbits for the next 3
+# days) for mnld. Without it every start is a full cold start: the receiver has
+# to decode each satellite's orbit from the sky, minutes on a watch antenna.
+# On Wear OS the Android framework did this download; AsteroidOS has nothing.
+#
+# mnld reads /data/misc/gps/EPO.DAT each time a GPS session starts.
+# Log: /var/log/mooneye-gps-epo.log
+
+URL=https://wepodownload.mediatek.com/EPO_GR_3_1.DAT
+DIR=/data/misc/gps
+LOG=/var/log/mooneye-gps-epo.log
+# One 6-hour segment: 32 GPS + 24 GLONASS satellites, 72 bytes each.
+SEGMENT=4032
+
+mkdir -p /var/log "$DIR"
+exec >>"$LOG" 2>&1
+date
+
+tmp=$DIR/EPO.DAT.new
+rm -f "$tmp"
+if ! wget -q -T 60 -O "$tmp" "$URL"; then
+    echo "download failed"
+    rm -f "$tmp"
+    exit 1
+fi
+
+size=$(wc -c <"$tmp")
+if [ "$size" -eq 0 ] || [ $((size % SEGMENT)) -ne 0 ]; then
+    echo "unexpected size $size, keeping the old file"
+    rm -f "$tmp"
+    exit 1
+fi
+
+chmod 0644 "$tmp"
+mv -f "$tmp" "$DIR/EPO.DAT"
+echo "EPO.DAT updated, $size bytes ($((size / SEGMENT)) segments)"

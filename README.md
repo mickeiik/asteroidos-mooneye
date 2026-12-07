@@ -95,6 +95,8 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   `hwservicemanager` entry with `LD_PRELOAD` of the SELinux stub, and the stock `*service_contexts` files go to `/`.
   See [Android services](#android-services).
 - Audio: `66-mooneye-audio.rules` gives `/dev/eac` the stock `root:audio 0660`; AsteroidOS left it `root:root 0600`.
+- GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions. See
+  [GPS](#gps).
 
 ## NVRAM
 
@@ -152,6 +154,29 @@ recorded room noise (~500–600 RMS). The image has no
 `paplay`; `pactl upload-sample` + `pactl play-sample` play a file, and `gst-launch-1.0 pulsesrc device=source.droid
 ... ! wavenc ! filesink` records.
 
+## GPS
+
+The MT6630 GPS needs `mnld`, MediaTek's daemon (stock `/vendor/etc/init/mnld.rc`, `class main`). AsteroidOS's
+`/init.rc` does not start it; ours does, as root, because `/dev/gps` and `/dev/stpgps` are root-only. The GPS HAL
+(`gps.mooneye.so`) talks to it through `/data/gps_mnl/hal2mnld` (`root:3003 0660`). libhybris' `test_gps` prints
+NMEA and fixes. Nothing in AsteroidOS uses GPS: no geoclue, no location service.
+
+Orbit predictions: `mnld` reads `/data/misc/gps/EPO.DAT` at each GPS start. On Wear OS the framework downloaded it;
+`mooneye-gps-epo` (timer: 2 min after boot, then every 6 h) fetches MediaTek's public
+`https://wepodownload.mediatek.com/EPO_GR_3_1.DAT`: GPS + GLONASS, 3 days in 12 six-hour segments of
+(32 + 24 satellites) × 72 bytes = 48384 bytes. The service does not wait for `network-online.target`: that waits on
+systemd-networkd, which does not run Wi-Fi here (connman does), so it never comes.
+
+Measured on 2026-12-07, outdoors:
+
+- No EPO, cold start: after ~2 min outside, 6 GPS + 3 GLONASS satellites heard (up to 32 dB-Hz), orbits decoded for 3,
+  no fix yet (a 3D fix needs 4). `mnld`'s log (`/data/misc/gps/gpsdebug.log.*`) said
+  `Open /data/misc/gps/EPO.DAT fail` and kept asking for EPO (`QEPO_Request`).
+- With EPO, and that partial state from the first try: fix in the first NMEA sentence, ~1 s after `test_gps` started.
+  9 satellites used (13 GPS + 9 GLONASS in view), HDOP 1.21, reported accuracy 4.1 m.
+
+Not measured yet: a cold start with EPO only, and what GPS costs in battery.
+
 ## Feature status
 
 | Feature | Port wiki | Here |
@@ -164,7 +189,7 @@ recorded room noise (~500–600 RMS). The image has no
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK. Power save is CAM (always on); battery cost not measured |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
 | Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
-| GPS | bad | not tried |
+| GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
 | Light sensor, NFC | missing | not tried |
 
 ## Log
@@ -180,3 +205,5 @@ recorded room noise (~500–600 RMS). The image has no
   through the HAL. PulseAudio runs but logs "failed to write stream (-1)" in a loop.
 - 2026-12-07: audio works. The HAL open waits for `servicemanager`; with the managers started from `/init.rc` and
   `/dev/eac` given to the `audio` group, the speaker plays and the microphone records.
+- 2026-12-07: GPS works. `mnld` was never started; with it, the chip heard satellites but had no fix after 2 min
+  outside. MediaTek's EPO orbit file, downloaded every 6 h, gave a fix within seconds on the next try.
