@@ -260,49 +260,45 @@ fields: address, radio, TX power offset, sleep timeout, coex.
 
 ## Bluetooth connections
 
-After the combo chip's first power-on at boot, every LE connection to the watch drops (seen with a Pixel 7a in
+Symptom, before the fix: every LE connection to the watch dropped within seconds (seen with a Pixel 7a in
 Gadgetbridge, "connected" then a PIN/passkey error, and with a PC running BlueZ, `le-connection-abort-by-local`). In
 `btmon` on the watch the link gets `LE Connection Complete`, then nothing from the other side, then
-`Disconnect Complete`, reason `Connection Timeout (0x08)`; the watch's own ACL packets are never reported sent.
-Adverts work (-53 dBm at the PC).
+`Disconnect Complete`, reason `Connection Timeout (0x08)`. Adverts worked (-53 dBm at the PC).
 
-A whole-chip reset fixes it: `echo 0x6 0x0 0x0 > /proc/driver/wmt_dbg` (command 6 is `wmt_dbg_chip_rst`, read from
-the kernel's handler table; it runs `wmt_lib_cmb_rst`), then `systemctl restart bluetooth` and
-`bluetoothctl power on`. Checked on 2026-12-08 after such a reset: connections hold, GATT discovery reads the
-AsteroidOS services, the Pixel 7a paired and bonded from Gadgetbridge, and a test notification from Gadgetbridge
-showed on the watch. Off the cradle the link held through 25 minutes of sleep (181 suspends, no disconnect in `btmon`), and a notification sent after that arrived. (`hciconfig hci0 down`/`up` alone powers the Bluetooth function off and on but does not help.)
+**Cause: Wi-Fi power save.** With `wifi-pm wlan0 powersave on`, connections drop; with it off, they hold. Measured on
+2026-12-08, PC connection plus a fresh `btmon` per test, all on one boot: power save off 3 of 3 held, then on 0 of
+3, then off again 3 of 3 (no chip reset or power cycle in between). Once power save has been on, turning Wi-Fi off
+entirely (`connmanctl disable wifi`, `echo 0 > /dev/wmtWifi`) does **not** bring connections back (0 of 3); turning
+Wi-Fi on again with power save off does (3 of 3). `mooneye-wifi-on` used to turn power save on at every boot, so
+connections failed after every boot.
 
-Not settled: how to automate it. Measured on 2026-12-08 (PC connection plus a fresh `btmon` per test):
+The fix: `mooneye-wifi-on` leaves power save off (the driver's default, always awake). Checked after a boot with it:
+`wlan0` up, power save off, Wake-on-WLAN set; PC connections held in most 10 s tests (see below). Cost: Wi-Fi
+stays fully awake while associated; battery impact not measured yet. Wake-on-WLAN `disconnect` does not affect
+Bluetooth (4 of 4 held with it set).
 
-- A reset made while the Wi-Fi function is off never fixed it: 5 of 5 failed (one at boot, four on a running
-  watch, whatever the order of starting Wi-Fi and Bluetooth afterwards).
-- A reset made while Wi-Fi is on fixed it every time the Wi-Fi driver came back afterwards and the reset was later
-  than 30 s after boot (7 times). One at 26 s did not.
-- But with Wi-Fi on, the reset depends on the Wi-Fi driver recovering by itself, and that failed 2 times: once
-  `init MET procfs failed` and no `wlan0`; once no `wlan0` and `ksdioirqd/mmc1` spinning at 97% CPU (load 25, SSH
-  barely usable, a reboot request then hung in shutdown). The driver also drops power save and WoWLAN on recovery.
+Not settled: even with power save off, some 10 s PC tests still end in a supervision timeout (after the fix boot:
+6 of 11 held in the first minutes, then 9 of 10 later in the same boot, after a manual chip power cycle with power save still off). Whether the phone link
+holds for hours with power save off has not been tested yet; earlier, after a chip reset (which also leaves power
+save off), the Pixel 7a link held through 25 minutes of sleep (181 suspends) and delivered notifications.
 
-So a boot-time reset is not safe yet. The experiment script is `overlay/usr/sbin/mooneye-combo-reset` (not
-enabled). Next idea: find what the reset path does that the first power-on at boot does not (both download the
-same patches), so the first power-on can be made right instead of resetting.
+How this was found: a whole-chip reset (`echo 0x6 0x0 0x0 > /proc/driver/wmt_dbg`) or a full chip power cycle
+(Wi-Fi off, `echo 0x7 0x9 0x0` and `echo 0x7 0x0 0x0` to `/proc/driver/wmt_dbg` until the driver logs
+"[POWER_OFF] and power down chip", then `echo 0x7 0x0 0x1`) made connections work, but only when Wi-Fi came back
+without power save: the Wi-Fi driver's own recovery after a reset drops power save, while restarting
+`mooneye-wifi-on` turned it on again. The earlier reset experiments that "never worked with Wi-Fi off" had turned
+power save back on afterwards. The reset script was removed; it is in git history (`mooneye-combo-reset`).
 
-What the driver source shows so far (`common/common_main`, read only, not yet tested on the watch):
-- Both paths run the same chip init (`wmt_core_stp_init`: config file, patch download, coex, init tables). What
-  differs is the hardware sequence. The first power-on (`mtk_wcn_cmb_hw_pwr_on`, `platform/mtk_wcn_cmb_hw.c`) raises
-  the supply, exports the 32 kHz RTC clock to the chip (only that first time: "rtc clock exported" at 10.09 s, after
-  `rtc_gpio_enable_32k` at 8.67 s and 9.98 s), then pulses PMU_EN (GPIO65) and RST (GPIO66). The reset
-  (`mtk_wcn_cmb_hw_rst`) only pulses PMU_EN and RST, with the clock left running.
-- A reset with Wi-Fi on (`opfunc_hw_rst`, `core/wmt_core.c`) also switches the Wi-Fi SDIO function off before the
-  pulses. That is the only kind of reset that fixed connections.
-- Not the cause: the chip config `mt6630_ant_m1.cfg` (`coex_wmt_ant_mode=1`). Its direct load fails at boot (error -2;
-  the files are in `/system/etc/firmware`), but so do the patches, which still load through the fallback. The driver
-  never logs "cfgExist == 0, skip config chip", so the config is applied at boot as well as after a reset.
+Driver source notes (`common/common_main`): the first power-on and a reset run the same chip init
+(`wmt_core_stp_init`: config file, patch download, coex, init tables); the chip config `mt6630_ant_m1.cfg` is applied
+at boot too (its direct load fails with -2 but the fallback loader serves it, like the patches).
 
-Ruled out as the cause, each tested with a fresh connection: Wi-Fi traffic (off in connman, and the Wi-Fi function
-powered off), the STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`, command 0 `wmt_dbg_psm_ctrl`), suspend
-and deep idle (a wakelock and `echo dpidle 0 > /sys/power/dpidle_state`), the factory vs default radio values, the BT
-sleep setting, the loopback function toggles seen at boot, and restarting `mnld`. AsteroidOS runs BlueZ LE-only
-(`ControllerMode = le`), so "discoverable" fails by design; phones find the watch by its LE advert.
+Ruled out as causes, each tested with a fresh connection: the STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`,
+command 0 `wmt_dbg_psm_ctrl`), suspend and deep idle (a wakelock and `echo dpidle 0 > /sys/power/dpidle_state`), the
+factory vs default radio values, the BT sleep setting, the loopback function toggles seen at boot, restarting
+`mnld`, and the time since boot. AsteroidOS runs BlueZ LE-only (`ControllerMode = le`), so "discoverable" fails by
+design; phones find the watch by its LE advert. Testing note: a PC that keeps a pairing the watch no longer has gets
+disconnected with `Authentication Failure (0x05)` when BlueZ tries to pair; that is not this bug.
 
 ## Feature status
 
@@ -312,10 +308,10 @@ sleep setting, the loopback function toggles seen at boot, and restarting `mnld`
 | Haptics | good | **works**: `/sys/class/timed_output/vibrator`, felt on 2026-12-07 |
 | Compass | good | **works** with our overlay (sensorfw plugin link fix); needle follows north off the cradle |
 | Always-on display | good | not tried |
-| Bluetooth | good | factory address; **pairs with Gadgetbridge, shows notifications, stays connected through sleep, after a chip reset**; connections drop without one (see [Bluetooth connections](#bluetooth-connections)) |
+| Bluetooth | good | factory address; **pairs with Gadgetbridge, shows notifications, stays connected through sleep**; needs Wi-Fi power save off, which our overlay now leaves off (see [Bluetooth connections](#bluetooth-connections)) |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
-| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, power save on, stays connected through sleep. Still wakes the watch often; battery cost not measured |
+| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save is left off because it breaks Bluetooth connections. Still wakes the watch often; battery cost not measured |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
 | Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
