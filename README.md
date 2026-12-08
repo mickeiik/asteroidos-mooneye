@@ -131,11 +131,17 @@ the private command `SETSUSPENDMODE 1` (the driver's own early-suspend hook is c
 (`SIOCDEVPRIVATE+1`), and `mooneye-wifi-screen` follows mce's `display_status_ind` signal: off → 1, on/dimmed → 0.
 With it: 69 cycles in 2 minutes, with stretches of ~20 s asleep. What still wakes it is not known yet.
 
-Seen off the cradle on 2026-12-08, power save off: while the watch slept it stopped answering on Wi-Fi (no ARP
-reply), and connecting to it over Bluetooth woke it and made it reachable again. Later the access point dropped it
-twice with reason 4 (disassociated for inactivity); after the second drop every reconnect failed with
-"Authentication … timed out" / `ASSOC-REJECT status_code=16` until `connmanctl disable wifi` / `enable wifi` (works
-both with and without Bluetooth sleep). Not investigated further yet.
+Off the cradle with the normal setup (power save off, factory Bluetooth record, phone connected), 2026-12-08:
+14 minutes, 277 suspends, pings and ARP from the PC answered every ~23 s throughout (a few single ARP misses), no
+Wi-Fi disconnect, phone link held.
+
+An earlier outage the same day was caused by a test setting: with Bluetooth sleep disabled in `/data/BT_Addr`
+(sleep mode byte 0), Wi-Fi stops answering whenever a Bluetooth connection is up (reproduced on the cradle: ping and
+ARP both lost during each LE connection; with the factory record ping holds and only an occasional broadcast ARP is
+missed). Off the cradle in that state the chip's Wi-Fi TX counter stopped (`Data TX` frozen in the driver's stats
+dump) while RX went on, the access point dropped the watch for inactivity (reason 4), and reconnects then failed with
+"Authentication … timed out" / `ASSOC-REJECT status_code=16` until `connmanctl disable wifi` / `enable wifi`. Not seen
+with the normal setup.
 
 Waking by hand from a forced suspend (`autosleep` off, `echo mem > /sys/power/state`) left USB networking down until
 the watch was put back on the cradle; the RTC wake alarm (`/sys/class/rtc/rtc0/wakealarm`) did not wake it.
