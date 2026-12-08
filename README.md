@@ -56,13 +56,19 @@ python3 -I tools/extract-nvram.py backup/2026-12-07/nvram.img images/nvram
 python3 -I tools/extract-stock-contexts.py backup/2026-12-07/boot.img images/stock-contexts
 ./tools/build-rootfs.sh
 fastboot flash userdata images/build/rootfs.simg
-fastboot boot images/asteroidos-nightly/asteroid-mooneye-boot.img
+fastboot flash boot images/asteroidos-nightly/asteroid-mooneye-boot.img
+fastboot reboot
 ```
+
+Since 2026-12-08 the AsteroidOS kernel is flashed to `boot`, so the watch starts AsteroidOS on its own after a
+reboot or an empty battery, and plain `systemctl reboot` works. Before that it was only sent with `fastboot boot`, and
+any reboot or power loss fell back to the stock kernel. `fastboot boot` still works for trying a kernel without
+flashing it.
 
 Shell: `ssh watch` (`ceres`, empty password; `sudo` works with an empty password). The `watch` host is in
 `~/.ssh/config`: 192.168.2.15, the PC gets 192.168.2.1 by DHCP. sshd listens on 22 (socket) and 2222 (`mooneye-sshd`).
 
-Back to Wear OS: `fastboot -w`, then reboot. **Never relock the bootloader with AsteroidOS on it**: that leaves the watch
+Back to Wear OS: `fastboot flash boot backup/2026-12-07/boot.img`, `fastboot -w`, then reboot. **Never relock the bootloader with AsteroidOS on it**: that leaves the watch
 unrecoverable.
 
 Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends on "Can't load Android system" with only
@@ -72,7 +78,7 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
 
 `backup/2026-12-07/`: every partition except `userdata`, plus `boot0`/`boot1` (preloader) and the first 1024 sectors
 (partition table), 1.3 GB in all. Each file matches a sha256 taken on the watch (`SHA256SUMS`). `boot`, `system` and
-`recovery` are the stock Wear OS ones, never flashed.
+`recovery` are the stock Wear OS ones (`boot` on the watch has been AsteroidOS since 2026-12-08).
 
 ## Changes to the nightly
 
