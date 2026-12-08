@@ -270,7 +270,7 @@ A whole-chip reset fixes it: `echo 0x6 0x0 0x0 > /proc/driver/wmt_dbg` (command 
 the kernel's handler table; it runs `wmt_lib_cmb_rst`), then `systemctl restart bluetooth` and
 `bluetoothctl power on`. Checked on 2026-12-08 after such a reset: connections hold, GATT discovery reads the
 AsteroidOS services, the Pixel 7a paired and bonded from Gadgetbridge, and a test notification from Gadgetbridge
-showed on the watch. (`hciconfig hci0 down`/`up` alone powers the Bluetooth function off and on but does not help.)
+showed on the watch. Off the cradle the link held through 25 minutes of sleep (181 suspends, no disconnect in `btmon`), and a notification sent after that arrived. (`hciconfig hci0 down`/`up` alone powers the Bluetooth function off and on but does not help.)
 
 Not settled: when the reset works. Resets in the first 30 s of boot did not fix it (3 boots); resets made later
 did in 6 of 7 tries, but a reset at 60 s with Wi-Fi off failed once and repeated resets on one boot gave mixed
@@ -292,7 +292,7 @@ sleep setting, the loopback function toggles seen at boot, and restarting `mnld`
 | Haptics | good | **works**: `/sys/class/timed_output/vibrator`, felt on 2026-12-07 |
 | Compass | good | **works** with our overlay (sensorfw plugin link fix); needle follows north off the cradle |
 | Always-on display | good | not tried |
-| Bluetooth | good | factory address; **pairs with Gadgetbridge and shows notifications after a chip reset**; connections drop without one (see [Bluetooth connections](#bluetooth-connections)) |
+| Bluetooth | good | factory address; **pairs with Gadgetbridge, shows notifications, stays connected through sleep, after a chip reset**; connections drop without one (see [Bluetooth connections](#bluetooth-connections)) |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, power save on, stays connected through sleep. Still wakes the watch often; battery cost not measured |
