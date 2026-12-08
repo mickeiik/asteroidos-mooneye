@@ -272,11 +272,19 @@ the kernel's handler table; it runs `wmt_lib_cmb_rst`), then `systemctl restart 
 AsteroidOS services, the Pixel 7a paired and bonded from Gadgetbridge, and a test notification from Gadgetbridge
 showed on the watch. Off the cradle the link held through 25 minutes of sleep (181 suspends, no disconnect in `btmon`), and a notification sent after that arrived. (`hciconfig hci0 down`/`up` alone powers the Bluetooth function off and on but does not help.)
 
-Not settled: when the reset works. Resets in the first 30 s of boot did not fix it (3 boots); resets made later
-did in 6 of 7 tries, but a reset at 60 s with Wi-Fi off failed once and repeated resets on one boot gave mixed
-results. Two side effects: the Wi-Fi driver brings Wi-Fi back by itself after a reset but loses power save and
-WoWLAN, and once its re-probe failed (`init MET procfs failed`, no `wlan0`); and every reset logs
-`STP-PSM` errors. The experiment script is `overlay/usr/sbin/mooneye-combo-reset` (not enabled in the build).
+Not settled: how to automate it. Measured on 2026-12-08 (PC connection plus a fresh `btmon` per test):
+
+- A reset made while the Wi-Fi function is off never fixed it: 5 of 5 failed (one at boot, four on a running
+  watch, whatever the order of starting Wi-Fi and Bluetooth afterwards).
+- A reset made while Wi-Fi is on fixed it every time the Wi-Fi driver came back afterwards and the reset was later
+  than 30 s after boot (7 times). One at 26 s did not.
+- But with Wi-Fi on, the reset depends on the Wi-Fi driver recovering by itself, and that failed 2 times: once
+  `init MET procfs failed` and no `wlan0`; once no `wlan0` and `ksdioirqd/mmc1` spinning at 97% CPU (load 25, SSH
+  barely usable, a reboot request then hung in shutdown). The driver also drops power save and WoWLAN on recovery.
+
+So a boot-time reset is not safe yet. The experiment script is `overlay/usr/sbin/mooneye-combo-reset` (not
+enabled). Next idea: find what the reset path does that the first power-on at boot does not (both download the
+same patches), so the first power-on can be made right instead of resetting.
 
 Ruled out as the cause, each tested with a fresh connection: Wi-Fi traffic (off in connman, and the Wi-Fi function
 powered off), the STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`, command 0 `wmt_dbg_psm_ctrl`), suspend
