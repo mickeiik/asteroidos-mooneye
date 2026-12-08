@@ -357,6 +357,31 @@ off does not make power save safe. Both point at the chip losing LE timing when 
 the wrong moment misses connection events and times out), but which part of sleep is wrong, and why stock works with
 the same firmware, is not known. The factory values stay; the phone link holds with them and power save off.
 
+## Charging (2026-12-08)
+
+The watch charges the battery with only about 100 mA, on a PC port and on a wall charger alike. The kernel's own reading
+is `I=(103)`–`(110)` in dmesg, and the fuel gauge (`bq27421`, 300 mAh design, 278 mAh full) agrees: about +34 mA net with
+the screen off and the watch awake over Wi-Fi SSH.
+
+- There's no separate charger chip: the MT6323 PMIC's linear charger does it (the I²C buses hold only the touch screen,
+  the sensor hub and the gauge).
+- The driver asks for 500 mA for every charger type (`Default CC mode charging : 50000`). The nearest entry in its
+  `CS_VTH` table (1600 … 450, 300, 200, 70 mA) is 450 mA. The PMIC register `0x8` (`RG_CS_VTH`, bits 3:0) reads 12,
+  which is that 450 mA entry.
+- Register `0x4` has `RGS_CS_DET` set: the charger counts itself at its current limit, even though only about 100 mA
+  flows. So the 450 mA steps are nominal; on this board they come out at about a quarter of that. That fits a larger
+  current-sense resistor than the table assumes; we haven't confirmed it on the board.
+- The stock kernel (also 4.4.126) has the same charging config block (CC currents, CV voltages, thresholds) and the same
+  `CS_VTH` table, byte for byte. Charging isn't slower because of AsteroidOS's kernel.
+- The kernel's charger-voltage reading (`VChr`, `ADC_Charger_Voltage`) is about 3.85 V on both chargers, only about 80 mV
+  above the battery. Not explained; it isn't the cause, since the current limit is reached.
+- On a PC the USB connection holds `USB suspend lock`, so the watch never sleeps and uses most of the 100 mA itself:
+  74 → 76 mAh in 15 minutes, about +8 mA. On the wall charger the watch can suspend: 77 → 83 mAh in 13 minutes, about
+  +27 mA. A wall charger fills it faster than the PC.
+
+Register addresses and fields come from the running kernel's `upmu_get_*`/`upmu_set_*` functions; `pmic_access`
+prints decimal, and only input longer than 5 characters writes. No PMIC register was written.
+
 ## Feature status
 
 | Feature | Port wiki | Here |
