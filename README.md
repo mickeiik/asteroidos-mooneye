@@ -141,8 +141,8 @@ a table at 0x34 of 0x8c-byte entries (flags, offset, size, path), data from 0x20
 It holds `BT_Addr` (64), `WIFI` (512), `WIFI_CUSTOM` (4), `GPS` (52), `FILE_VER`, `AUXADC`, `MD_SBP`.
 
 - Wi-Fi MAC: `<watch-wifi-address>` (used).
-- Bluetooth address in `BT_Addr`: `<watch-bt-address>`. Not used: AsteroidOS shows MediaTek's default
-  `00:00:46:66:20:01`, the same at every boot. See [Bluetooth address](#bluetooth-address).
+- Bluetooth address in `BT_Addr`: `<watch-bt-address>` (used: the build installs the file as `/data/BT_Addr`).
+  See [Bluetooth address](#bluetooth-address).
 - `WIFI` country code is empty, so the driver picks its default power table (index 234).
 
 ## Sensors
@@ -242,18 +242,41 @@ Not measured yet: a cold start with EPO only, and what GPS costs in battery.
 
 ## Bluetooth address
 
-Bluetooth runs on the stock kernel's `hci_stp` driver (`hci0`, bus UART) with BlueZ's `bluetoothd`; no Android
-Bluetooth stack. On Wear OS the vendor Bluetooth library sent the NVRAM address to the chip at power-on. Findings:
+Bluetooth runs on the kernel's `hci_stp` driver (`hci0`, bus UART) with BlueZ's `bluetoothd`; no Android Bluetooth
+stack. At each Bluetooth power-on (boot, `hciconfig hci0 up`) the driver sends the chip its address and radio settings,
+from the first file it can read:
 
-- The chip takes the MediaTek vendor command `0xFC1A` (`hcitool cmd 0x3f 0x1a <watch-bt-address, byte-reversed>`, address
-  reversed): status 0, and Read BD_ADDR returns the factory address afterwards.
-- The kernel only copies the address while it powers the controller on, and `hciconfig hci0 down`/`up` power-cycles
-  the chip back to `00:00:46:66:20:01`. An address set afterwards never reaches the kernel's copy, which pairing uses.
-- The standard way, BlueZ's "public address" setting, needs a `set_bdaddr` hook in the driver. `probes/bt-public-addr`
-  reports no supported options: the hook is missing. The kernel has no module support, so a module cannot add it.
-  `hci_stp` is not in the published kernel source branch either.
+1. `/data/BT_Addr` ("Load custom BT config success"): the same layout as the NVRAM `BT_Addr` record (address, voice,
+   codec, radio, sleep, features, TX power offset, coex). The build copies this watch's factory record there.
+2. `/data/bluetooth/BT.cfg` ("internal BT config"): if missing, the driver writes MediaTek defaults into it (address
+   `00:00:46:66:20:01`). On the plain nightly the folder does not exist, so this fails too ("Load internal BT config
+   failed!"); the build now creates it.
 
-Left as is: the default address is stable across boots, so pairings survive. Fixing it needs our own kernel build.
+Checked on 2026-12-08: with `/data/BT_Addr` in place, `hciconfig hci0 down`/`up` brings `hci0` up with
+`<watch-bt-address>`, and the watch advertises with it. Earlier findings, kept for reference: the vendor command `0xFC1A`
+sets the address in the chip but not in the kernel's copy, and BlueZ's public-address setting needs a `set_bdaddr`
+hook the driver lacks (`probes/bt-public-addr`). The stock Wear OS library (`libbluetooth_mtk.so`) sends the same
+fields: address, radio, TX power offset, sleep timeout, coex.
+
+## Bluetooth connections
+
+Open problem (2026-12-08): every LE connection to the watch drops. Seen with an Android phone (Gadgetbridge:
+"connected", then a PIN/passkey error) and with a PC running BlueZ (`le-connection-abort-by-local`). In `btmon` on
+the watch:
+
+- The watch (peripheral) gets `LE Connection Complete`, then nothing more from the other side, and ends with
+  `Disconnect Complete`, reason `Connection Timeout (0x08)` after the supervision timeout. Its own ACL packets are
+  never reported sent (no `Number of Completed Packets`).
+- Once, with the phone at a 15 ms interval, data went both ways for about 0.5 s (ATT, then SMP pairing up to the
+  public keys) and stopped right after the link moved to a 60 ms interval.
+- The watch's adverts reach the PC at -53 dBm, so its transmitter works.
+
+Ruled out, each tested with a fresh connection: Wi-Fi (off in connman, then the Wi-Fi function powered off with
+`echo 0 > /dev/wmtWifi`), the combo chip's STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`: index 0 is
+`wmt_dbg_psm_ctrl`, read from the kernel's handler table), suspend and deep idle (a wakelock plus
+`echo dpidle 0 > /sys/power/dpidle_state`), the factory radio values (vs MediaTek defaults), the BT sleep setting
+set to 0. The pattern (connections die, adverts work, a fast interval lasted longest) fits a timing problem in the
+controller, such as its low-power clock; not confirmed.
 
 ## Feature status
 
@@ -263,7 +286,7 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
 | Haptics | good | **works**: `/sys/class/timed_output/vibrator`, felt on 2026-12-07 |
 | Compass | good | **works** with our overlay (sensorfw plugin link fix); needle follows north off the cradle |
 | Always-on display | good | not tried |
-| Bluetooth | good | `hci0` up; MediaTek default address (factory one needs a kernel change); pairing not tried |
+| Bluetooth | good | `hci0` up with the factory address; advertising seen; **connections drop** (see [Bluetooth connections](#bluetooth-connections)) |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, power save on, stays connected through sleep. Still wakes the watch often; battery cost not measured |
@@ -289,6 +312,6 @@ Left as is: the default address is stable across boots, so pairings survive. Fix
   outside. MediaTek's EPO orbit file, downloaded every 6 h, gave a fix within seconds on the next try.
 - 2026-12-07: Wi-Fi dropped at the first suspend and never came back: cfg80211 disconnects when no wake-on-WLAN is
   set. With it set, Wi-Fi stays up through sleep. Wake-ups from Wi-Fi traffic cut by ~40% with the driver's
-  screen-off suspend mode. The Bluetooth factory address needs a kernel change.
+  screen-off suspend mode.
 - 2026-12-07: `vndservicemanager` disabled (restart loop), `/dev/pts` fstab line fixed (boot no longer "degraded"),
   haptics checked, compass fixed (sensorfw plugin link error).

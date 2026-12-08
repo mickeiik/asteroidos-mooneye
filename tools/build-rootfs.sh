@@ -55,6 +55,12 @@ if [ -d "$HERE/images/nvram" ]; then
     mkdir -p "$STAGE/usr/share/mooneye/nvram"
     cp "$HERE"/images/nvram/* "$STAGE/usr/share/mooneye/nvram/"
     chmod 0644 "$STAGE"/usr/share/mooneye/nvram/*
+    # The kernel's hci_stp driver reads /data/BT_Addr (same layout as the NVRAM
+    # record) at each Bluetooth power-on and sends its address and radio
+    # settings to the chip. Without it, it writes defaults to
+    # /data/bluetooth/BT.cfg, and fails when that folder is missing.
+    cp "$HERE/images/nvram/BT_Addr" "$STAGE/data/BT_Addr"
+    chmod 0644 "$STAGE/data/BT_Addr"
 else
     echo "warning: no images/nvram; Wi-Fi will get a new MAC at every boot" >&2
 fi
@@ -85,6 +91,7 @@ symlink $W/multi-user.target.wants/mooneye-sshd.service $W/mooneye-sshd.service
 symlink $W/multi-user.target.wants/mooneye-wifi-on.service $W/mooneye-wifi-on.service
 symlink $W/multi-user.target.wants/mooneye-wifi-screen.service $W/mooneye-wifi-screen.service
 mkdir $W/timers.target.wants
+mkdir /data/bluetooth
 symlink $W/timers.target.wants/mooneye-gps-epo.timer $W/mooneye-gps-epo.timer
 symlink $W/timers.target.wants/mooneye-gps-guard.timer $W/mooneye-gps-guard.timer
 rm $W/basic.target.wants/android-tools-adbd.service
