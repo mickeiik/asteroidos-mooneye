@@ -286,6 +286,18 @@ So a boot-time reset is not safe yet. The experiment script is `overlay/usr/sbin
 enabled). Next idea: find what the reset path does that the first power-on at boot does not (both download the
 same patches), so the first power-on can be made right instead of resetting.
 
+What the driver source shows so far (`common/common_main`, read only, not yet tested on the watch):
+- Both paths run the same chip init (`wmt_core_stp_init`: config file, patch download, coex, init tables). What
+  differs is the hardware sequence. The first power-on (`mtk_wcn_cmb_hw_pwr_on`, `platform/mtk_wcn_cmb_hw.c`) raises
+  the supply, exports the 32 kHz RTC clock to the chip (only that first time: "rtc clock exported" at 10.09 s, after
+  `rtc_gpio_enable_32k` at 8.67 s and 9.98 s), then pulses PMU_EN (GPIO65) and RST (GPIO66). The reset
+  (`mtk_wcn_cmb_hw_rst`) only pulses PMU_EN and RST, with the clock left running.
+- A reset with Wi-Fi on (`opfunc_hw_rst`, `core/wmt_core.c`) also switches the Wi-Fi SDIO function off before the
+  pulses. That is the only kind of reset that fixed connections.
+- Not the cause: the chip config `mt6630_ant_m1.cfg` (`coex_wmt_ant_mode=1`). Its direct load fails at boot (error -2;
+  the files are in `/system/etc/firmware`), but so do the patches, which still load through the fallback. The driver
+  never logs "cfgExist == 0, skip config chip", so the config is applied at boot as well as after a reset.
+
 Ruled out as the cause, each tested with a fresh connection: Wi-Fi traffic (off in connman, and the Wi-Fi function
 powered off), the STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`, command 0 `wmt_dbg_psm_ctrl`), suspend
 and deep idle (a wakelock and `echo dpidle 0 > /sys/power/dpidle_state`), the factory vs default radio values, the BT
