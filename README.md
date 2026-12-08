@@ -279,9 +279,12 @@ Bluetooth (4 of 4 held with it set), nor does the screen-off Wi-Fi suspend mode
 (`SETSUSPENDMODE 1` 5 of 5, `0` 5 of 5).
 
 Not settled: even with power save off, some 10 s PC tests still end in a supervision timeout (after the fix boot:
-6 of 11 held in the first minutes, then 9 of 10 later in the same boot, after a manual chip power cycle with power save still off). Whether the phone link
-holds for hours with power save off has not been tested yet; earlier, after a chip reset (which also leaves power
-save off), the Pixel 7a link held through 25 minutes of sleep (181 suspends) and delivered notifications.
+6 of 11 held in the first minutes, then 9 of 10 later in the same boot, after a manual chip power cycle with power save still off).
+
+Phone link with the fix: on that same boot, the Pixel 7a connected at about 5 h of uptime and was still connected
+3 h 39 min later with no disconnect in a btmon capture of the whole period (watch asleep most of the time).
+Earlier, after a chip reset (which also leaves power save off), it held through 25 minutes of sleep (181 suspends)
+and delivered notifications.
 
 How this was found: a whole-chip reset (`echo 0x6 0x0 0x0 > /proc/driver/wmt_dbg`) or a full chip power cycle
 (Wi-Fi off, `echo 0x7 0x9 0x0` and `echo 0x7 0x0 0x0` to `/proc/driver/wmt_dbg` until the driver logs
