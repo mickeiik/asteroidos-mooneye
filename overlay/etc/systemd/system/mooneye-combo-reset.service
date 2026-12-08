@@ -1,0 +1,12 @@
+[Unit]
+Description=Reset the MT6630 combo chip once so Bluetooth LE connections hold, then start Wi-Fi
+After=android-init.service bluetooth.service
+
+[Service]
+# simple: the script waits until a minute after boot and should not hold
+# multi-user.target back. It starts mooneye-wifi-on when done.
+Type=simple
+ExecStart=/usr/sbin/mooneye-combo-reset
+
+[Install]
+WantedBy=multi-user.target

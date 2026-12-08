@@ -260,23 +260,29 @@ fields: address, radio, TX power offset, sleep timeout, coex.
 
 ## Bluetooth connections
 
-Open problem (2026-12-08): every LE connection to the watch drops. Seen with an Android phone (Gadgetbridge:
-"connected", then a PIN/passkey error) and with a PC running BlueZ (`le-connection-abort-by-local`). In `btmon` on
-the watch:
+After the combo chip's first power-on at boot, every LE connection to the watch drops (seen with a Pixel 7a in
+Gadgetbridge, "connected" then a PIN/passkey error, and with a PC running BlueZ, `le-connection-abort-by-local`). In
+`btmon` on the watch the link gets `LE Connection Complete`, then nothing from the other side, then
+`Disconnect Complete`, reason `Connection Timeout (0x08)`; the watch's own ACL packets are never reported sent.
+Adverts work (-53 dBm at the PC).
 
-- The watch (peripheral) gets `LE Connection Complete`, then nothing more from the other side, and ends with
-  `Disconnect Complete`, reason `Connection Timeout (0x08)` after the supervision timeout. Its own ACL packets are
-  never reported sent (no `Number of Completed Packets`).
-- Once, with the phone at a 15 ms interval, data went both ways for about 0.5 s (ATT, then SMP pairing up to the
-  public keys) and stopped right after the link moved to a 60 ms interval.
-- The watch's adverts reach the PC at -53 dBm, so its transmitter works.
+A whole-chip reset fixes it: `echo 0x6 0x0 0x0 > /proc/driver/wmt_dbg` (command 6 is `wmt_dbg_chip_rst`, read from
+the kernel's handler table; it runs `wmt_lib_cmb_rst`), then `systemctl restart bluetooth` and
+`bluetoothctl power on`. Checked on 2026-12-08 after such a reset: connections hold, GATT discovery reads the
+AsteroidOS services, the Pixel 7a paired and bonded from Gadgetbridge, and a test notification from Gadgetbridge
+showed on the watch. (`hciconfig hci0 down`/`up` alone powers the Bluetooth function off and on but does not help.)
 
-Ruled out, each tested with a fresh connection: Wi-Fi (off in connman, then the Wi-Fi function powered off with
-`echo 0 > /dev/wmtWifi`), the combo chip's STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`: index 0 is
-`wmt_dbg_psm_ctrl`, read from the kernel's handler table), suspend and deep idle (a wakelock plus
-`echo dpidle 0 > /sys/power/dpidle_state`), the factory radio values (vs MediaTek defaults), the BT sleep setting
-set to 0. The pattern (connections die, adverts work, a fast interval lasted longest) fits a timing problem in the
-controller, such as its low-power clock; not confirmed.
+Not settled: when the reset works. Resets in the first 30 s of boot did not fix it (3 boots); resets made later
+did in 6 of 7 tries, but a reset at 60 s with Wi-Fi off failed once and repeated resets on one boot gave mixed
+results. Two side effects: the Wi-Fi driver brings Wi-Fi back by itself after a reset but loses power save and
+WoWLAN, and once its re-probe failed (`init MET procfs failed`, no `wlan0`); and every reset logs
+`STP-PSM` errors. The experiment script is `overlay/usr/sbin/mooneye-combo-reset` (not enabled in the build).
+
+Ruled out as the cause, each tested with a fresh connection: Wi-Fi traffic (off in connman, and the Wi-Fi function
+powered off), the STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`, command 0 `wmt_dbg_psm_ctrl`), suspend
+and deep idle (a wakelock and `echo dpidle 0 > /sys/power/dpidle_state`), the factory vs default radio values, the BT
+sleep setting, the loopback function toggles seen at boot, and restarting `mnld`. AsteroidOS runs BlueZ LE-only
+(`ControllerMode = le`), so "discoverable" fails by design; phones find the watch by its LE advert.
 
 ## Feature status
 
@@ -286,7 +292,7 @@ controller, such as its low-power clock; not confirmed.
 | Haptics | good | **works**: `/sys/class/timed_output/vibrator`, felt on 2026-12-07 |
 | Compass | good | **works** with our overlay (sensorfw plugin link fix); needle follows north off the cradle |
 | Always-on display | good | not tried |
-| Bluetooth | good | `hci0` up with the factory address; advertising seen; **connections drop** (see [Bluetooth connections](#bluetooth-connections)) |
+| Bluetooth | good | factory address; **pairs with Gadgetbridge and shows notifications after a chip reset**; connections drop without one (see [Bluetooth connections](#bluetooth-connections)) |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, power save on, stays connected through sleep. Still wakes the watch often; battery cost not measured |
