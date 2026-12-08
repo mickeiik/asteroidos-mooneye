@@ -131,6 +131,12 @@ the private command `SETSUSPENDMODE 1` (the driver's own early-suspend hook is c
 (`SIOCDEVPRIVATE+1`), and `mooneye-wifi-screen` follows mce's `display_status_ind` signal: off → 1, on/dimmed → 0.
 With it: 69 cycles in 2 minutes, with stretches of ~20 s asleep. What still wakes it is not known yet.
 
+Seen off the cradle on 2026-12-08, power save off: while the watch slept it stopped answering on Wi-Fi (no ARP
+reply), and connecting to it over Bluetooth woke it and made it reachable again. Later the access point dropped it
+twice with reason 4 (disassociated for inactivity); after the second drop every reconnect failed with
+"Authentication … timed out" / `ASSOC-REJECT status_code=16` until `connmanctl disable wifi` / `enable wifi` (works
+both with and without Bluetooth sleep). Not investigated further yet.
+
 Waking by hand from a forced suspend (`autosleep` off, `echo mem > /sys/power/state`) left USB networking down until
 the watch was put back on the cradle; the RTC wake alarm (`/sys/class/rtc/rtc0/wakealarm`) did not wake it.
 
@@ -299,10 +305,45 @@ at boot too (its direct load fails with -2 but the fallback loader serves it, li
 
 Ruled out as causes, each tested with a fresh connection: the STP power save (`echo 0x0 0x0 0x0 > /proc/driver/wmt_dbg`,
 command 0 `wmt_dbg_psm_ctrl`), suspend and deep idle (a wakelock and `echo dpidle 0 > /sys/power/dpidle_state`), the
-factory vs default radio values, the BT sleep setting, the loopback function toggles seen at boot, restarting
+factory vs default radio values, the BT sleep setting (earlier test; the stock timings below do matter), the loopback function toggles seen at boot, restarting
 `mnld`, and the time since boot. AsteroidOS runs BlueZ LE-only (`ControllerMode = le`), so "discoverable" fails by
 design; phones find the watch by its LE advert. Testing note: a PC that keeps a pairing the watch no longer has gets
 disconnected with `Authentication Failure (0x05)` when BlueZ tries to pair; that is not this bug.
+
+### Why power save breaks it: what was compared with stock (2026-12-08)
+
+Leaving power save off is a workaround: stock Android runs this chip with Wi-Fi power save. The real cause is not
+found. Compared with the stock system image (`backup/2026-12-07/system.img`):
+
+- Same: the chip firmware and patches, `WMT.cfg` (only the antenna file name, so co-clock stays off),
+  `mt6630_ant_m1.cfg` (identical checksums with `/system/etc/firmware` on the watch); the Wi-Fi and WMT driver code
+  (same strings in both kernels, apart from the AsteroidOS kernel's added `hci_stp`).
+- Same: the Bluetooth vendor init. Stock `libbluetooth_mtk.so` sends address, PCM, radio, TX power offset, sleep
+  timeout (`0xFC7A`) and coex adjust (`0xFC22`) from the NVRAM `BT_Addr` record; the AsteroidOS kernel's `hci_stp` has
+  the same table and fills it from `/data/BT_Addr`. Coex adjust is all zeros in this watch's record.
+- Different: the stock library overwrites 2 record fields from properties before sending: codec from
+  `ro.mediatek.bt.codec=0x02001003` (same as the record) and sleep bytes 1-4 from `ro.mediatek.bt.sleep=0x00100010`
+  (`03 10 00 10 00 00 04` instead of the factory `03 40 1f 40 1f 00 04`). Field meanings are not known.
+- Not used by stock: the `/dev/stpbt` PSM ioctl (no reference in the stock Bluetooth libraries).
+- `wlan_assistant` (stock) pushes NVRAM and an optional `/etc/firmware/wifi.cfg` (absent in stock); we push the same
+  NVRAM record.
+- The 32 kHz RTC clock is exported to the chip at boot (`RTC_GPIO user 9 enable = 1 32k`, "rtc clock exported") and
+  no disable appears later in the boot log.
+
+Measured with the PC 10 s test, watch kept awake, on 2026-12-08:
+
+| Bluetooth sleep bytes (`/data/BT_Addr`, offset 18) | Wi-Fi power save | Held |
+|---|---|---|
+| factory `03 40 1f 40 1f` | off | 4 of 4 |
+| stock `03 10 00 10 00` | off | 2 of 6 (all failures: connection timeout) |
+| sleep mode 0 `00 40 1f 40 1f` | off | 8 of 8 |
+| sleep mode 0 | on | 0 of 5 (connection timeout) |
+| factory, after turning power save off again | off | 3 of 3 (no chip power cycle needed this time) |
+
+So the stock sleep timings make connections fail on our system even with power save off, and turning Bluetooth sleep
+off does not make power save safe. Both point at the chip losing LE timing when it sleeps (a peripheral that wakes at
+the wrong moment misses connection events and times out), but which part of sleep is wrong, and why stock works with
+the same firmware, is not known. The factory values stay; the phone link holds with them and power save off.
 
 ## Feature status
 
