@@ -1,4 +1,9 @@
 #!/bin/sh
+# EXPERIMENT, NOT ENABLED, AND KNOWN NOT TO WORK AS IS: later tests showed a
+# reset made with Wi-Fi off never fixes Bluetooth (5 of 5), and a reset made
+# with Wi-Fi on depends on the Wi-Fi driver's own recovery, which can fail and
+# leave ksdioirqd spinning. See README "Bluetooth connections".
+#
 # Reset the MT6630 combo chip once, a minute after boot and before Wi-Fi is
 # powered, then restart the Bluetooth stack and start Wi-Fi.
 #
