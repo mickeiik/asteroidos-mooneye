@@ -1,5 +1,5 @@
 [Unit]
-Description=Power on the MT6630 Wi-Fi so wlan0 exists, then turn on power save
+Description=Power on the MT6630 Wi-Fi so wlan0 exists (power save stays off)
 After=android-init.service
 
 [Service]
