@@ -275,7 +275,8 @@ connections failed after every boot.
 The fix: `mooneye-wifi-on` leaves power save off (the driver's default, always awake). Checked after a boot with it:
 `wlan0` up, power save off, Wake-on-WLAN set; PC connections held in most 10 s tests (see below). Cost: Wi-Fi
 stays fully awake while associated; battery impact not measured yet. Wake-on-WLAN `disconnect` does not affect
-Bluetooth (4 of 4 held with it set).
+Bluetooth (4 of 4 held with it set), nor does the screen-off Wi-Fi suspend mode
+(`SETSUSPENDMODE 1` 5 of 5, `0` 5 of 5).
 
 Not settled: even with power save off, some 10 s PC tests still end in a supervision timeout (after the fix boot:
 6 of 11 held in the first minutes, then 9 of 10 later in the same boot, after a manual chip power cycle with power save still off). Whether the phone link
