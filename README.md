@@ -131,6 +131,15 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   paths through it ("unsafe path transition" from `systemd-tmpfiles`) and `systemd-resolved` failed at every boot
   ("Failed to connect to system bus: Permission denied"). Set back to root:root 0755 on 2026-12-09; after a reboot
   it stays so, and `systemd-resolved` runs.
+- Boot waited ~85 s for the kernel's random pool: `systemd-random-seed` blocks until `getrandom()` works, and
+  D-Bus, Wi-Fi, Bluetooth and SSH are ordered after it (basic.target at 96 s). This 4.4 kernel has no hardware RNG
+  driver for the watch. Two changes: `systemd-random-seed.service.d/mooneye.conf` credits the saved seed
+  (`SYSTEMD_RANDOM_SEED_CREDIT=1`; the file is marked creditable by systemd, private to the watch, root 0600, and
+  neither image ships one), and `sysctl.d/60-mooneye-random.conf` sets `kernel.random.urandom_min_reseed_secs` to 0:
+  crediting alone changed nothing (pool initialized at 95.6 s) because 4.4 moves entropy from the input pool to
+  the nonblocking pool at most once a minute, 64–128 bits at a time. With both: pool initialized at 9.2 s,
+  basic.target at 9.9 s, SSH at ~20 s; Wi-Fi, Bluetooth and `systemd-resolved` up. Do not copy a userdata image that
+  contains `/var/lib/systemd/random-seed` to another watch.
 - GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions;
   `mooneye-gps-guard.timer` turns the GPS off when its client died; `mnl.prop` turns the debug log off. See
   [GPS](#gps).
