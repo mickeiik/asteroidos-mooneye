@@ -1,15 +1,15 @@
 #!/bin/sh
-# Wi-Fi follows the screen and the charger.
+# Wi-Fi follows the power source, and its suspend mode follows the screen.
 #
-# 1. Wi-Fi is turned OFF (connman) when the watch is on battery and the screen has been off for $GRACE seconds, and
-#    back ON when the screen turns on or a charger/USB is connected. With Wi-Fi up, the MT6630 interrupts the watch
-#    on almost every suspend attempt, so it barely sleeps: 60 mA average with Wi-Fi on, about 6 mA with it off
-#    (README "Battery drain"). Wear OS does the same thing: Wi-Fi stays off while the phone is connected over Bluetooth.
-#    The phone link is Bluetooth and is not affected.
+# 1. Wi-Fi is ON while a charger or USB is connected, and turned OFF (connman) $GRACE seconds after the watch goes on
+#    battery. With Wi-Fi up the watch draws about 60 mA, against about 6 mA with it off (README "Battery drain").
+#    Wear OS does the same: Wi-Fi stays off while the phone is connected over Bluetooth.
+#    The screen does not switch Wi-Fi on: every Wi-Fi power change drops the phone's Bluetooth LE link for 30-60 s
+#    (the radios share the MT6630), so it only happens when the watch goes on or off the cradle.
 # 2. While Wi-Fi is on, its "suspend mode" follows the screen, as on Android: screen off makes the firmware drop
 #    broadcast/multicast frames and answer ARP itself; screen on (or dimmed) brings them back.
 #
-# Keep Wi-Fi on regardless (e.g. for SSH over Wi-Fi off the cradle): touch /run/mooneye-wifi-keep.
+# Keep Wi-Fi on regardless (e.g. for SSH over Wi-Fi off the cradle): touch /run/mooneye-wifi-keep before unplugging.
 #
 # Inputs: mce's com.nokia.mce.signal.display_status_ind ("on" / "dimmed" / "off") and udev power_supply events.
 # Log: /run/mooneye-wifi-screen.log (in RAM).
@@ -32,9 +32,8 @@ timer=
 if [ "$1" = expire ]; then
     # Called by the grace timer: re-check everything, the screen or power may have changed meanwhile.
     systemctl stop mooneye-wifi-grace.timer 2>/dev/null
-    case "$(mcetool 2>/dev/null | grep 'Display state:')" in *off*) ;; *) exit 0 ;; esac
     if ! powered && [ ! -e "$KEEP" ]; then
-        log "wifi off (screen off ${GRACE}s, on battery)"
+        log "wifi off (on battery for ${GRACE}s)"
         connmanctl disable wifi >/dev/null
     fi
     exit 0
@@ -51,10 +50,10 @@ cancel_timer() {
 }
 
 decide() {
-    if [ "$display" != off ] || powered || [ -e "$KEEP" ]; then
+    if powered || [ -e "$KEEP" ]; then
         cancel_timer
         if ! wifi_on; then
-            log "wifi on (display=$display powered=$(powered && echo 1 || echo 0))"
+            log "wifi on (powered=$(powered && echo 1 || echo 0))"
             connmanctl enable wifi >/dev/null
             # Re-apply wake-on-WLAN once wlan0 is up again (see mooneye-wifi-on).
             ( i=0; while [ $i -lt 60 ]; do
