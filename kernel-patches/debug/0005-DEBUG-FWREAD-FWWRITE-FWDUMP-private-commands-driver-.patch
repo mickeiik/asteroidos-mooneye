@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 20:18:35 +0100
+Subject: [PATCH] DEBUG: FWREAD/FWWRITE/FWDUMP private commands; driver command
+ output copied back to the caller
+
+---
+ .../wlan/gen3/os/linux/gl_wext_priv.c         | 50 +++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
+index d227e62e..c0018c4f 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
+@@ -3181,6 +3181,46 @@ static int priv_driver_fw_cmd(IN struct net_device *prNetDev, IN char *pcCommand
+ 	return i;
+ }
+ 
++/* DEBUG (mooneye): "FWREAD <addr>", "FWWRITE <addr> <value>" (chip registers, 0x6xxxxxxx is the Wi-Fi
++ * subsystem as the firmware sees it), "FWDUMP <addr> <len>" (firmware memory to /data/dump_NNNNN.hex). */
++static int priv_driver_fw_mem(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++{
++	P_GLUE_INFO_T prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(prNetDev));
++	INT_32 i4Argc = 0;
++	PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
++	UINT_32 u4Info = 0, u4A = 0, u4B = 0;
++	WLAN_STATUS rStatus;
++	PARAM_CUSTOM_MCR_RW_STRUC_T rMcr;
++	PARAM_CUSTOM_MEM_DUMP_STRUC_T rDump;
++
++	wlanCfgParseArgument(pcCommand, &i4Argc, apcArgv);
++	if (i4Argc < 2 || kalkStrtou32(apcArgv[1], 0, &u4A) || (i4Argc > 2 && kalkStrtou32(apcArgv[2], 0, &u4B)))
++		return -EINVAL;
++	if (!strncasecmp(apcArgv[0], "FWREAD", 6)) {
++		rMcr.u4McrOffset = u4A;
++		rMcr.u4McrData = 0;
++		rStatus = kalIoctl(prGlueInfo, wlanoidQueryMcrRead, &rMcr, sizeof(rMcr), TRUE, TRUE, TRUE, &u4Info);
++		pr_info("mwl: fwread 0x%08x = 0x%08x status=0x%x\n", u4A, rMcr.u4McrData, rStatus);
++		return snprintf(pcCommand, i4TotalLen, "0x%08x 0x%08x %x", u4A, rMcr.u4McrData, rStatus);
++	}
++	if (!strncasecmp(apcArgv[0], "FWWRITE", 7) && i4Argc > 2) {
++		rMcr.u4McrOffset = u4A;
++		rMcr.u4McrData = u4B;
++		rStatus = kalIoctl(prGlueInfo, wlanoidSetMcrWrite, &rMcr, sizeof(rMcr), FALSE, FALSE, TRUE, &u4Info);
++		pr_info("mwl: fwwrite 0x%08x <- 0x%08x status=0x%x\n", u4A, u4B, rStatus);
++		return snprintf(pcCommand, i4TotalLen, "status=%x", rStatus);
++	}
++	if (!strncasecmp(apcArgv[0], "FWDUMP", 6) && i4Argc > 2) {
++		kalMemZero(&rDump, sizeof(rDump));
++		rDump.u4Address = u4A;
++		rDump.u4Length = u4B;
++		rStatus = kalIoctl(prGlueInfo, wlanoidQueryMemDump, &rDump, sizeof(rDump), TRUE, TRUE, TRUE, &u4Info);
++		pr_info("mwl: fwdump 0x%08x len %u status=0x%x\n", u4A, u4B, rStatus);
++		return snprintf(pcCommand, i4TotalLen, "status=%x", rStatus);
++	}
++	return -EINVAL;
++}
++
+ int priv_driver_set_suspend_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -3433,6 +3473,9 @@ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN I
+ 			i4BytesWritten = priv_driver_set_chip_config(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, CMD_GET_CHIP, strlen(CMD_GET_CHIP)) == 0) {
+ 			i4BytesWritten = priv_driver_get_chip_config(prNetDev, pcCommand, i4TotalLen);
++		} else if (strncasecmp(pcCommand, "FWREAD", 6) == 0 || strncasecmp(pcCommand, "FWWRITE", 7) == 0 ||
++			   strncasecmp(pcCommand, "FWDUMP", 6) == 0) {
++			i4BytesWritten = priv_driver_fw_mem(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, "FWCMD", 5) == 0) {
+ 			i4BytesWritten = priv_driver_fw_cmd(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, CMD_SET_DBG_LEVEL, strlen(CMD_SET_DBG_LEVEL)) == 0) {
+@@ -3570,6 +3613,13 @@ int priv_support_driver_cmd(IN struct net_device *prNetDev, IN OUT struct ifreq
+ 
+ 	i4BytesWritten = priv_driver_cmds(prNetDev, pcCommand, i4TotalLen);
+ 
++	/* Commands that answer (FWREAD, GET_CFG, ...) wrote it to pcCommand: give it back to the caller. */
++	if (i4BytesWritten > 0) {
++		pcCommand[min_t(int, i4BytesWritten, i4TotalLen - 1)] = '\0';
++		if (copy_to_user(prReq->ifr_data, pcCommand, min_t(int, i4BytesWritten + 1, i4TotalLen)))
++			ret = -EFAULT;
++	}
++
+ 	if (i4BytesWritten < 0) {
+ 		DBGLOG(REQ, INFO, "%s: command %s Written is %d\n", __func__, pcCommand, i4BytesWritten);
+ 		if (i4TotalLen >= 3) {

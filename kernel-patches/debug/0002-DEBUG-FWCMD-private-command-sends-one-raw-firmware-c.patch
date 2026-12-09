@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 15:21:20 +0100
+Subject: [PATCH] DEBUG: FWCMD private command (sends one raw firmware command)
+
+---
+ .../wlan/gen3/os/linux/gl_wext_priv.c         | 39 +++++++++++++++++++
+ 1 file changed, 39 insertions(+)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
+index 1b204c73..d227e62e 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
+@@ -3144,6 +3144,43 @@ int priv_driver_set_miracast(IN struct net_device *prNetDev, IN char *pcCommand,
+ 	return i4BytesWritten;
+ }
+ 
++ /* DEBUG (mooneye): "FWCMD <id> <hex payload>" sends one raw firmware command (no response expected,
++ * like CMD_ID_SET_RX_FILTER); status is the send result. */
++static struct { UINT_8 ucCmdId; UINT_32 u4Len; UINT_8 aucData[256]; } mwlFwCmd;
++
++static WLAN_STATUS mwlOidFwCmd(IN P_ADAPTER_T prAdapter, IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen,
++			       OUT PUINT_32 pu4SetInfoLen)
++{
++	*pu4SetInfoLen = u4SetBufferLen;
++	return wlanSendSetQueryCmd(prAdapter, mwlFwCmd.ucCmdId, TRUE, FALSE, TRUE, nicCmdEventSetCommon,
++				   nicOidCmdTimeoutCommon, mwlFwCmd.u4Len, mwlFwCmd.aucData, pvSetBuffer,
++				   u4SetBufferLen);
++}
++
++static int priv_driver_fw_cmd(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++{
++	P_GLUE_INFO_T prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(prNetDev));
++	INT_32 i4Argc = 0;
++	PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
++	UINT_32 u4Id = 0, u4Info = 0, i, n;
++	WLAN_STATUS rStatus;
++	UINT_8 dummy[4];
++
++	wlanCfgParseArgument(pcCommand, &i4Argc, apcArgv);
++	if (i4Argc < 3 || kalkStrtou32(apcArgv[1], 0, &u4Id))
++		return -EINVAL;
++	n = strlen(apcArgv[2]) / 2;
++	if (n == 0 || n > sizeof(mwlFwCmd.aucData) || hex2bin(mwlFwCmd.aucData, apcArgv[2], n))
++		return -EINVAL;
++	mwlFwCmd.ucCmdId = (UINT_8) u4Id;
++	mwlFwCmd.u4Len = n;
++	rStatus = kalIoctl(prGlueInfo, mwlOidFwCmd, dummy, sizeof(dummy), FALSE, FALSE, TRUE, &u4Info);
++	pr_info("mwl: fwcmd id=0x%02x len=%u status=0x%08x data=%*ph\n", u4Id, n, rStatus, min_t(int, n, 64),
++		mwlFwCmd.aucData);
++	i = snprintf(pcCommand, i4TotalLen, "status=0x%08x", rStatus);
++	return i;
++}
++
+ int priv_driver_set_suspend_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -3396,6 +3433,8 @@ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN I
+ 			i4BytesWritten = priv_driver_set_chip_config(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, CMD_GET_CHIP, strlen(CMD_GET_CHIP)) == 0) {
+ 			i4BytesWritten = priv_driver_get_chip_config(prNetDev, pcCommand, i4TotalLen);
++		} else if (strncasecmp(pcCommand, "FWCMD", 5) == 0) {
++			i4BytesWritten = priv_driver_fw_cmd(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, CMD_SET_DBG_LEVEL, strlen(CMD_SET_DBG_LEVEL)) == 0) {
+ 			i4BytesWritten = priv_driver_set_dbg_level(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, CMD_GET_DBG_LEVEL, strlen(CMD_GET_DBG_LEVEL)) == 0) {

@@ -32,6 +32,8 @@ first, and the integration is chosen afterwards from what actually works.
 | `tools/raw-simg.py` | wraps the ext4 in a one-RAW-chunk sparse image; the bootloader refuses FILL chunks |
 | `tools/preloader-fastboot.py` | puts the watch in fastboot from power-on, no adb or swipe needed |
 | `tools/backup-partitions.sh` | copies every partition except `userdata` to `backup/<date>/`, checked by sha256 |
+| `tools/build-kernel.sh` | builds the kernel (AsteroidOS patches + `kernel-patches/`) into `images/build/boot.img`; RAM-boot it with `fastboot boot` |
+| `kernel-patches/` | our kernel changes, `git format-patch` from `src/kernel-mooneye`; `kernel-patches/debug/` are measurement-only (counters, raw firmware commands), not for a release kernel |
 | `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM and stock context files, and the kernel source; not in git |
 
 ## Everyday commands
@@ -110,6 +112,12 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   as `none`, and this kernel rejects `ptmxmode` (no `CONFIG_DEVPTS_MULTIPLE_INSTANCES`); the line is now
   `none /dev/pts devpts mode=0620,gid=5`.
 - Audio: `66-mooneye-audio.rules` gives `/dev/eac` the stock `root:audio 0660`; AsteroidOS left it `root:root 0600`.
+- Always-on display: `asteroid-launcher-ambient-fix` patches the launcher at boot so it no longer redraws the watch
+  face on every resume from suspend (see [Battery drain](#battery-drain-2026-12-09)). Same pattern as
+  `mt6630-ble-fix`: the stock binary is copied to a tmpfs, patched, checked by md5, given the stock file capabilities
+  and bind-mounted over the original. Patch source: `tools/launcher-ambient-fix/`.
+- `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
+  before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
 - GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions;
   `mooneye-gps-guard.timer` turns the GPS off when its client died; `mnl.prop` turns the debug log off. See
   [GPS](#gps).
@@ -431,6 +439,48 @@ The battery is healthy (`charge_full` 278 of 300 mAh design).
 - PC-side `bluetoothctl connect` links to the watch drop after 10–15 s on their own, with or without Wi-Fi changes, so they can't test this; use the phone.
 - **Timers on this watch:** a shell `sleep` only counts time awake, so a grace period written as `sleep 60` never ended while the watch slept. A relative systemd timer (`--on-active` with `WakeSystem=yes`) kept re-firing every ~45 s. An absolute `--on-calendar` time with `WakeSystem=yes` fires once, also while suspended.
 - Kernel wakeup and sleep numbers: `/sys/kernel/debug/wakeup_sources` and `/sys/kernel/debug/suspend_stats` (root). Don't read `/sys/power/wakeup_count` in scripts: it blocks while a wakeup event is in progress.
+
+### What wakes the watch with Wi-Fi on (2026-12-09, evening)
+
+Counted with the debug kernel (`kernel-patches/debug/0003`, `/proc/mwl_stats`): about 95 % of the Wi-Fi interrupts
+are broadcast action frames from **other** networks, vendor-specific with Apple's OUI (`7f 00 17 f2`, AWDL, from
+rotating random addresses), each followed by the chip's sleep handshake (event `0x07`). Data for the watch is a few
+frames a minute. Their rate depends on Apple devices nearby: 0 to 2.2 a second within one evening. Each one is a
+full suspend/resume of the SoC (autosleep re-suspends at once, so bursts give cycles of ~100 ms awake, ~120 ms asleep).
+
+- **The chip firmware forwards them; its receive filter doesn't cover them.** A raw firmware command path
+  (`FWCMD`, debug patch 0002) passes a positive control: power save off by raw `CMD_ID_POWER_SAVE_MODE` took ping
+  from ~200 ms to 4.8 ms and back on restore. Through it, `CMD_ID_SET_RX_FILTER` 0 (nothing) changed nothing for
+  these frames (58 a minute before and after). So the RX filter is for data frames; management action frames go
+  to the host regardless. An earlier note here that dropping broadcast in the filter stopped them was not
+  verified (the frames come and go on their own); the controlled retry with `/proc/mwl_drop_bc` (debug 0004) hit
+  a quiet period and is inconclusive.
+- **Firmware analysis is blocked for now.** `WIFI_RAM_CODE_MT6630` is encrypted (`MTKW` header, high entropy).
+  `CMD_ID_DUMP_MEM` gets no answer from this firmware (OID timeout). `CMD_ID_ACCESS_REG` reads chip registers
+  (`probes/fwscan.c`, about 1 ms each) but not firmware RAM, and neither the watch's MAC address nor the BSSID is in
+  0x60000000–0x60400000 or 0x81000000–0x81080000, so the MAC receive-filter block (where a "drop other BSS" bit
+  would be) isn't located.
+- **So the cost of each wake was cut instead** (kernel patches 0002–0004, RAM-booted, not flashed):
+  - The battery driver ran its whole update (about 20 ms of PMIC ADC reads) and sent 3 `power_supply` uevents (udev,
+    mce, D-Bus) on **every** resume: `battery_meter_resume` set `bat_spm_timeout` unconditionally. Now only after a
+    sleep as long as the SPM battery timer, or when 10 s of real time passed; uevents only when a reported value
+    changes. Device resume went from 33 to 13 ms.
+  - About 55 of the 70 kernel log lines per wake were MediaTek drivers announcing suspend/resume; journald spent
+    ~12 ms of CPU per wake on them. They are debug level now (the wake reason line stays); journald is ~5 ms per wake.
+  - The Wi-Fi driver held a fixed 50 ms wake lock ("WLAN timeout") for every event it handed to its threads, so
+    each wake lasted at least 50 ms. Now each thread's own lock is taken when it is given work and dropped when
+    it's idle (the 300 ms hold after data packets stays).
+
+  | Off USB, screen off, phone connected, 10 min | Awake | AWDL frames | Awake per frame |
+  |---|---|---|---|
+  | nightly kernel + debug counters | 25.8 % | 2.2 /s | 118 ms |
+  | + battery and log fixes | 14.5 % | 0.8 /s | 177 ms (cycles 94 → 57 ms, but now waiting for the 50 ms lock) |
+  | + Wi-Fi wake lock fix | 11.2 % | 1.2 /s | 90 ms (cycle 54 ms, re-suspends at once) |
+
+  Gauge over the last run: 187 → 183 mAh in 607 s, about 24 mA (1 mAh resolution: 18–30 mA).
+- **Still per wake:** ~25 ms suspend + ~13 ms resume + thaw. The eMMC is powered off at each suspend and the
+  controller busy-waits 10 ms after powering it back on (`msdc_pm`, `mdelay(10)`), even for wakes that never touch
+  storage. Not changed yet.
 
 ## Feature status
 

@@ -1,0 +1,287 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 21:26:17 +0100
+Subject: [PATCH] wlan gen3: thread-owned wake locks instead of a fixed 50 ms
+ one per event
+
+Each event handed to a driver thread (interrupt follow-up, FW own, TX, RX to OS, OID) held the shared 'WLAN
+timeout' wake lock for 50 ms, so every wake from suspend for a Wi-Fi frame lasted at least 50 ms whatever
+the work took. The threads already hold their own wake lock while they have work: whoever hands a thread
+work now takes that lock before setting the work bit, and the thread drops it when it goes idle (and takes
+it back if work came in between its check and the unlock). The 300 ms hold after data packets go to the
+network stack stays.
+---
+ .../connectivity/wlan/gen3/os/linux/gl_init.c |  8 ++
+ .../connectivity/wlan/gen3/os/linux/gl_kal.c  | 84 +++++++++----------
+ .../wlan/gen3/os/linux/include/gl_os.h        |  5 ++
+ 3 files changed, 55 insertions(+), 42 deletions(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+index 31b04077..dd4022ae 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+@@ -2215,6 +2215,9 @@ VOID wlanWakeLockInit(P_GLUE_INFO_T prGlueInfo)
+ {
+ 	KAL_WAKE_LOCK_INIT(NULL, &prGlueInfo->rIntrWakeLock, "WLAN interrupt");
+ 	KAL_WAKE_LOCK_INIT(NULL, &prGlueInfo->rTimeoutWakeLock, "WLAN timeout");
++	KAL_WAKE_LOCK_INIT(NULL, &prGlueInfo->rTxThreadWakeLock, "WLAN tx_thread");
++	KAL_WAKE_LOCK_INIT(NULL, &prGlueInfo->rHifThreadWakeLock, "WLAN hif_thread");
++	KAL_WAKE_LOCK_INIT(NULL, &prGlueInfo->rRxThreadWakeLock, "WLAN rx_thread");
+ }
+ 
+ VOID wlanWakeLockUninit(P_GLUE_INFO_T prGlueInfo)
+@@ -2226,6 +2229,11 @@ VOID wlanWakeLockUninit(P_GLUE_INFO_T prGlueInfo)
+ 	if (KAL_WAKE_LOCK_ACTIVE(NULL, &prGlueInfo->rTimeoutWakeLock))
+ 		KAL_WAKE_UNLOCK(NULL, &prGlueInfo->rTimeoutWakeLock);
+ 	KAL_WAKE_LOCK_DESTROY(NULL, &prGlueInfo->rTimeoutWakeLock);
++
++	/* The threads have stopped and dropped these. */
++	KAL_WAKE_LOCK_DESTROY(NULL, &prGlueInfo->rTxThreadWakeLock);
++	KAL_WAKE_LOCK_DESTROY(NULL, &prGlueInfo->rHifThreadWakeLock);
++	KAL_WAKE_LOCK_DESTROY(NULL, &prGlueInfo->rRxThreadWakeLock);
+ }
+ 
+ /*----------------------------------------------------------------------------*/
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
+index abfd2f2c..891b331a 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
+@@ -2399,12 +2399,12 @@ kalIoctl(IN P_GLUE_INFO_T prGlueInfo,
+ 	/* <6> Check if we use the command queue */
+ 	prIoReq->u4Flag = fgCmd;
+ 
+-	/* <7> schedule the OID bit */
+-	set_bit(GLUE_FLAG_OID_BIT, &prGlueInfo->ulFlag);
++	/* <7> Hold wakelock to ensure OS won't be suspended: tx_thread's own, taken before the OID bit is set
++	 * so the thread cannot go idle and drop it with the OID pending */
++	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock);
+ 
+-	/* <7.1> Hold wakelock to ensure OS won't be suspended */
+-	KAL_WAKE_LOCK_TIMEOUT(prGlueInfo->prAdapter, &prGlueInfo->rTimeoutWakeLock,
+-			      MSEC_TO_JIFFIES(WAKE_LOCK_THREAD_WAKEUP_TIMEOUT));
++	/* <7.1> schedule the OID bit */
++	set_bit(GLUE_FLAG_OID_BIT, &prGlueInfo->ulFlag);
+ 
+ 	/* <8> Wake up tx thread to handle kick start the I/O request */
+ 	wake_up_interruptible(&prGlueInfo->waitq);
+@@ -2859,10 +2859,8 @@ int hif_thread(void *data)
+ 	struct net_device *dev = data;
+ 	P_GLUE_INFO_T prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(dev));
+ 	int ret = 0;
+-	KAL_WAKE_LOCK_T rHifThreadWakeLock;
+ 
+-	KAL_WAKE_LOCK_INIT(prGlueInfo->prAdapter, &rHifThreadWakeLock, "WLAN hif_thread");
+-	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
++	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock);
+ 
+ 	DBGLOG(INIT, INFO, "hif_thread starts running ID=%d\n", KAL_GET_CURRENT_THREAD_ID());
+ 	prGlueInfo->u4HifThreadPid = KAL_GET_CURRENT_THREAD_ID();
+@@ -2877,8 +2875,12 @@ int hif_thread(void *data)
+ 		}
+ 
+ 		/* Unlock wakelock if hif_thread going to idle */
+-		if (!(prGlueInfo->ulFlag & GLUE_FLAG_HIF_PROCESS))
+-			KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
++		if (!(prGlueInfo->ulFlag & GLUE_FLAG_HIF_PROCESS)) {
++			KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock);
++			/* Work given after the check took the lock before setting its bit: keep it. */
++			if (prGlueInfo->ulFlag & GLUE_FLAG_HIF_PROCESS)
++				KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock);
++		}
+ 
+ 		/*
+ 		 * sleep on waitqueue if no events occurred. Event contain (1) GLUE_FLAG_INT
+@@ -2890,8 +2892,8 @@ int hif_thread(void *data)
+ 						       ((prGlueInfo->ulFlag & GLUE_FLAG_HIF_PROCESS) != 0));
+ 		} while (ret != 0);
+ 
+-		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rHifThreadWakeLock))
+-			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
++		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock))
++			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock);
+ 
+ 			wlanAcquirePowerControl(prGlueInfo->prAdapter);
+ 
+@@ -2925,12 +2927,10 @@ int hif_thread(void *data)
+ 		wlanReleasePowerControl(prGlueInfo->prAdapter);
+ 	}
+ 
++	if (KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock))
++		KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock);
+ 	complete(&prGlueInfo->rHifHaltComp);
+ 
+-	if (KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rHifThreadWakeLock))
+-		KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
+-	KAL_WAKE_LOCK_DESTROY(prGlueInfo->prAdapter, &rHifThreadWakeLock);
+-
+ 	return 0;
+ }
+ 
+@@ -2944,14 +2944,12 @@ int rx_thread(void *data)
+ 	P_QUE_ENTRY_T prQueueEntry = NULL;
+ 
+ 	int ret = 0;
+-	KAL_WAKE_LOCK_T rRxThreadWakeLock;
+ 	UINT_32 u4LoopCount;
+ 
+ 	/* for spin lock acquire and release */
+ 	KAL_SPIN_LOCK_DECLARATION();
+ 
+-	KAL_WAKE_LOCK_INIT(prGlueInfo->prAdapter, &rRxThreadWakeLock, "WLAN rx_thread");
+-	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rRxThreadWakeLock);
++	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rRxThreadWakeLock);
+ 
+ 	DBGLOG(INIT, INFO, "rx_thread starts running ID=%d\n", KAL_GET_CURRENT_THREAD_ID());
+ 	prGlueInfo->u4RxThreadPid = KAL_GET_CURRENT_THREAD_ID();
+@@ -2968,8 +2966,12 @@ int rx_thread(void *data)
+ 		}
+ 
+ 		/* Unlock wakelock if rx_thread going to idle */
+-		if (!(prGlueInfo->ulFlag & GLUE_FLAG_RX_PROCESS))
+-			KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &rRxThreadWakeLock);
++		if (!(prGlueInfo->ulFlag & GLUE_FLAG_RX_PROCESS)) {
++			KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &prGlueInfo->rRxThreadWakeLock);
++			/* Work given after the check took the lock before setting its bit: keep it. */
++			if (prGlueInfo->ulFlag & GLUE_FLAG_RX_PROCESS)
++				KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rRxThreadWakeLock);
++		}
+ 
+ 		/*
+ 		 * sleep on waitqueue if no events occurred.
+@@ -2979,8 +2981,8 @@ int rx_thread(void *data)
+ 						       ((prGlueInfo->ulFlag & GLUE_FLAG_RX_PROCESS) != 0));
+ 		} while (ret != 0);
+ 
+-		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rRxThreadWakeLock))
+-			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rRxThreadWakeLock);
++		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rRxThreadWakeLock))
++			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rRxThreadWakeLock);
+ 
+ 		if (test_and_clear_bit(GLUE_FLAG_RX_TO_OS_BIT, &prGlueInfo->ulFlag)) {
+ 			u4LoopCount = prGlueInfo->prAdapter->rWifiVar.u4Rx2OsLoopCount;
+@@ -3006,12 +3008,10 @@ int rx_thread(void *data)
+ 		}
+ 	}
+ 
++	if (KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rRxThreadWakeLock))
++		KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &prGlueInfo->rRxThreadWakeLock);
+ 	complete(&prGlueInfo->rRxHaltComp);
+ 
+-	if (KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rRxThreadWakeLock))
+-		KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &rRxThreadWakeLock);
+-	KAL_WAKE_LOCK_DESTROY(prGlueInfo->prAdapter, &rRxThreadWakeLock);
+-
+ 	return 0;
+ }
+ #endif
+@@ -3036,7 +3036,6 @@ int tx_thread(void *data)
+ 	P_GL_IO_REQ_T prIoReq = NULL;
+ 	int ret = 0;
+ 	BOOLEAN fgNeedHwAccess = FALSE;
+-	KAL_WAKE_LOCK_T rTxThreadWakeLock;
+ 
+ #if CFG_SUPPORT_MULTITHREAD
+ 	prGlueInfo->u4TxThreadPid = KAL_GET_CURRENT_THREAD_ID();
+@@ -3047,8 +3046,7 @@ int tx_thread(void *data)
+ 	ASSERT(prGlueInfo->prAdapter);
+ 	set_user_nice(current, prGlueInfo->prAdapter->rWifiVar.cThreadNice);
+ 
+-	KAL_WAKE_LOCK_INIT(prGlueInfo->prAdapter, &rTxThreadWakeLock, "WLAN tx_thread");
+-	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rTxThreadWakeLock);
++	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock);
+ 
+ 	DBGLOG(INIT, INFO, "tx_thread starts running...\n");
+ 
+@@ -3066,8 +3064,12 @@ int tx_thread(void *data)
+ 		}
+ 
+ 		/* Unlock wakelock if tx_thread going to idle */
+-		if (!(prGlueInfo->ulFlag & GLUE_FLAG_TX_PROCESS))
+-			KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &rTxThreadWakeLock);
++		if (!(prGlueInfo->ulFlag & GLUE_FLAG_TX_PROCESS)) {
++			KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock);
++			/* Work given after the check took the lock before setting its bit: keep it. */
++			if (prGlueInfo->ulFlag & GLUE_FLAG_TX_PROCESS)
++				KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock);
++		}
+ 
+ 		/*
+ 		 * sleep on waitqueue if no events occurred. Event contain (1) GLUE_FLAG_INT
+@@ -3079,8 +3081,8 @@ int tx_thread(void *data)
+ 						       ((prGlueInfo->ulFlag & GLUE_FLAG_TX_PROCESS) != 0));
+ 		} while (ret != 0);
+ 
+-		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rTxThreadWakeLock))
+-			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rTxThreadWakeLock);
++		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock))
++			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock);
+ #if CFG_DBG_GPIO_PINS
+ 		/* TX thread Wake up */
+ 		mtk_wcn_stp_debug_gpio_assert(IDX_TX_THREAD, DBG_TIE_LOW);
+@@ -3271,12 +3273,10 @@ int tx_thread(void *data)
+ 	/* In linux, we don't need to free sk_buff by ourself */
+ 
+ 	DBGLOG(INIT, INFO, "mtk_sdiod stops\n");
++	if (KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock))
++		KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &prGlueInfo->rTxThreadWakeLock);
+ 	complete(&prGlueInfo->rHaltComp);
+ 
+-	if (KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rTxThreadWakeLock))
+-		KAL_WAKE_UNLOCK(prGlueInfo->prAdapter, &rTxThreadWakeLock);
+-	KAL_WAKE_LOCK_DESTROY(prGlueInfo->prAdapter, &rTxThreadWakeLock);
+-
+ 	return 0;
+ 
+ }
+@@ -3741,7 +3741,7 @@ VOID kalSetTxEvent2Hif(P_GLUE_INFO_T pr)
+ 	if (!pr->hif_thread)
+ 		return;
+ 
+-	KAL_WAKE_LOCK_TIMEOUT(pr->prAdapter, &pr->rTimeoutWakeLock, MSEC_TO_JIFFIES(WAKE_LOCK_THREAD_WAKEUP_TIMEOUT));
++	KAL_WAKE_LOCK(pr->prAdapter, &pr->rHifThreadWakeLock);
+ 
+ 	set_bit(GLUE_FLAG_HIF_TX_BIT, &pr->ulFlag);
+ 	wake_up_interruptible(&pr->waitq_hif);
+@@ -3752,7 +3752,7 @@ VOID kalSetFwOwnEvent2Hif(P_GLUE_INFO_T pr)
+ 	if (!pr->hif_thread)
+ 		return;
+ 
+-	KAL_WAKE_LOCK_TIMEOUT(pr->prAdapter, &pr->rTimeoutWakeLock, MSEC_TO_JIFFIES(WAKE_LOCK_THREAD_WAKEUP_TIMEOUT));
++	KAL_WAKE_LOCK(pr->prAdapter, &pr->rHifThreadWakeLock);
+ 
+ 	set_bit(GLUE_FLAG_HIF_FW_OWN_BIT, &pr->ulFlag);
+ 	wake_up_interruptible(&pr->waitq_hif);
+@@ -3763,7 +3763,7 @@ VOID kalSetTxEvent2Rx(P_GLUE_INFO_T pr)
+ 	if (!pr->rx_thread)
+ 		return;
+ 
+-	KAL_WAKE_LOCK_TIMEOUT(pr->prAdapter, &pr->rTimeoutWakeLock, MSEC_TO_JIFFIES(WAKE_LOCK_THREAD_WAKEUP_TIMEOUT));
++	KAL_WAKE_LOCK(pr->prAdapter, &pr->rRxThreadWakeLock);
+ 
+ 	set_bit(GLUE_FLAG_RX_TO_OS_BIT, &pr->ulFlag);
+ 	wake_up_interruptible(&pr->waitq_rx);
+@@ -3774,7 +3774,7 @@ VOID kalSetTxCmdEvent2Hif(P_GLUE_INFO_T pr)
+ 	if (!pr->hif_thread)
+ 		return;
+ 
+-	KAL_WAKE_LOCK_TIMEOUT(pr->prAdapter, &pr->rTimeoutWakeLock, MSEC_TO_JIFFIES(WAKE_LOCK_THREAD_WAKEUP_TIMEOUT));
++	KAL_WAKE_LOCK(pr->prAdapter, &pr->rHifThreadWakeLock);
+ 
+ 	set_bit(GLUE_FLAG_HIF_TX_CMD_BIT, &pr->ulFlag);
+ 	wake_up_interruptible(&pr->waitq_hif);
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/include/gl_os.h b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/include/gl_os.h
+index eed2848a..3c0c6519 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/include/gl_os.h
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/include/gl_os.h
+@@ -990,6 +990,11 @@ struct _GLUE_INFO_T {
+ 
+ 	KAL_WAKE_LOCK_T rIntrWakeLock;
+ 	KAL_WAKE_LOCK_T rTimeoutWakeLock;
++	/* Held by each driver thread while it has work. Whoever gives a thread work takes its lock before
++	 * setting the work bit (kalWakeThreadLock); the thread drops it when it goes idle. */
++	KAL_WAKE_LOCK_T rTxThreadWakeLock;
++	KAL_WAKE_LOCK_T rHifThreadWakeLock;
++	KAL_WAKE_LOCK_T rRxThreadWakeLock;
+ 
+ #if CFG_MET_PACKET_TRACE_SUPPORT
+ 	BOOLEAN fgMetProfilingEn;

@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 18:00:00 +0100
+Subject: [PATCH] hci_stp: read /data/BT_Addr, as the 2026-12-07 nightly does
+
+meta-smartwatch c552ef5536 (2026-12-09) moved it to nvram_daemon's
+/data/nvram/APCFG/APRDEB/BT_Addr together with init.rc ordering this rootfs
+doesn't have. On this watch that record holds the default address
+00:00:46:66:30:01; the factory address is in /data/BT_Addr.
+---
+ drivers/bluetooth/hci_stp.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/bluetooth/hci_stp.c b/drivers/bluetooth/hci_stp.c
+index df7372c9..df39ef9d 100644
+--- a/drivers/bluetooth/hci_stp.c
++++ b/drivers/bluetooth/hci_stp.c
+@@ -106,7 +106,7 @@ wait_queue_head_t hci_stp_tx_thrd_wq;
+ #endif
+ 
+ 
+-#define CUSTOM_BT_CFG_FILE          "/data/nvram/APCFG/APRDEB/BT_Addr"
++#define CUSTOM_BT_CFG_FILE          "/data/BT_Addr"
+ #define INTERNAL_BT_CFG_FILE        "/data/bluetooth/BT.cfg"
+ 
+ static bool fgetEFUSE = false;

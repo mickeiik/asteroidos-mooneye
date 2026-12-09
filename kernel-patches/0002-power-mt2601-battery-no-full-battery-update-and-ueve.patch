@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 20:08:38 +0100
+Subject: [PATCH] power: mt2601 battery: no full battery update and uevents on
+ every resume
+
+battery_meter_resume set bat_spm_timeout on every resume, so battery_resume ran BAT_thread (about 20 ms of
+AUXADC reads) and sent three power_supply uevents on each wake from suspend, which with Wi-Fi and Bluetooth
+is one every second or two. Set it only after a sleep as long as the SPM battery timer, as the suspend side
+already counts; update on resume when BAT_TASK_PERIOD of real time has passed (the periodic timer counts only
+awake time and never fires with short wakes); send uevents only when a reported value changes.
+---
+ .../power/mediatek/mt2601/battery_common.c    | 42 +++++++++++++++++--
+ drivers/power/mediatek/mt2601/battery_meter.c |  7 +++-
+ 2 files changed, 45 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/power/mediatek/mt2601/battery_common.c b/drivers/power/mediatek/mt2601/battery_common.c
+index 0d3c1c31..1be0383a 100644
+--- a/drivers/power/mediatek/mt2601/battery_common.c
++++ b/drivers/power/mediatek/mt2601/battery_common.c
+@@ -1614,9 +1614,24 @@ static void mt_battery_Sync_UI_Percentage_to_Real(void)
+ 	}
+ }
+ 
++/* Each power_supply_changed() is a uevent that udev and the power manager (mce) process. Send one only when a
++ * value they act on changed, not on every battery update (several a minute; voltage and current are still
++ * read fresh from sysfs). */
++static void battery_notify_if_changed(struct battery_data *bat_data)
++{
++	static int last[5], notified;
++	int now[5] = { bat_data->BAT_STATUS, bat_data->BAT_HEALTH, bat_data->BAT_PRESENT,
++		       bat_data->BAT_CAPACITY, bat_data->BAT_batt_temp };
++
++	if (notified && !memcmp(last, now, sizeof(now)))
++		return;
++	memcpy(last, now, sizeof(now));
++	notified = 1;
++	power_supply_changed(bat_data->psy);
++}
++
+ static void battery_update(struct battery_data *bat_data)
+ {
+-	struct power_supply *bat_psy = bat_data->psy;
+ 	kal_bool resetBatteryMeter = KAL_FALSE;
+ 
+ 	bat_data->BAT_TECHNOLOGY = POWER_SUPPLY_TECHNOLOGY_LION;
+@@ -1692,7 +1707,7 @@ static void battery_update(struct battery_data *bat_data)
+ 			battery_xlog_printk(BAT_LOG_CRTI, "adjust_power=(%d)\n", adjust_power);
+ 	}
+ 
+-	power_supply_changed(bat_psy);
++	battery_notify_if_changed(bat_data);
+ }
+ 
+ void update_charger_info(int wireless_state)
+@@ -1733,6 +1748,7 @@ static void ac_update(struct ac_data *ac_data)
+ {
+ 	struct power_supply *ac_psy = ac_data->psy;
+     struct power_supply_desc *ac_psd = &ac_data->psd;
++	static int last_online = -1, last_type = -1;
+ 
+ 	if (BMT_status.charger_exist == KAL_TRUE) {
+ 		if ((BMT_status.charger_type == NONSTANDARD_CHARGER) ||
+@@ -1746,6 +1762,11 @@ static void ac_update(struct ac_data *ac_data)
+ 		ac_data->AC_ONLINE = 0;
+ 	}
+ 
++	/* uevent only on a change, see battery_notify_if_changed() */
++	if (ac_data->AC_ONLINE == last_online && ac_psd->type == last_type)
++		return;
++	last_online = ac_data->AC_ONLINE;
++	last_type = ac_psd->type;
+ 	power_supply_changed(ac_psy);
+ }
+ 
+@@ -1753,6 +1774,7 @@ static void usb_update(struct usb_data *usb_data)
+ {
+ 	struct power_supply *usb_psy = usb_data->psy;
+     struct power_supply_desc *usb_psd = &usb_data->psd;
++	static int last_online = -1, last_type = -1;
+ 
+ 	if (BMT_status.charger_exist == KAL_TRUE) {
+ 		if ((BMT_status.charger_type == STANDARD_HOST) ||
+@@ -1766,6 +1788,11 @@ static void usb_update(struct usb_data *usb_data)
+ 		usb_data->USB_ONLINE = 0;
+ 	}
+ 
++	/* uevent only on a change, see battery_notify_if_changed() */
++	if (usb_data->USB_ONLINE == last_online && usb_psd->type == last_type)
++		return;
++	last_online = usb_data->USB_ONLINE;
++	last_type = usb_psd->type;
+ 	power_supply_changed(usb_psy);
+ }
+ 
+@@ -2676,9 +2703,14 @@ void do_chrdet_int_task(void)
+ }
+ 
+ 
++/* Boot time of the last battery update: battery_resume runs one when BAT_TASK_PERIOD has passed since it. */
++static struct timespec bat_last_update_time;
++
+ void BAT_thread(void)
+ {
+ 	static kal_bool battery_meter_initilized = KAL_FALSE;
++
++	get_monotonic_boottime(&bat_last_update_time);
+ 	if (battery_meter_initilized == KAL_FALSE) {
+ 		battery_meter_initial();	/* move from battery_probe() to decrease booting time */
+ 		BMT_status.nPercent_ZCV = battery_meter_get_battery_nPercent_zcv();
+@@ -3444,7 +3476,11 @@ static int battery_resume(struct device *device)
+ 	get_monotonic_boottime(&bat_time_after_sleep);
+ 	battery_charging_control(CHARGING_CMD_GET_IS_PCM_TIMER_TRIGGER, &is_pcm_timer_trigger);
+ 
+-	if (is_pcm_timer_trigger == KAL_TRUE || bat_spm_timeout) {
++	/* The periodic update timer counts only awake time and restarts below on every resume, so with
++	 * frequent short wakes it never fires: update here once BAT_TASK_PERIOD of real time has passed,
++	 * as often as while awake, instead of on every resume. */
++	if (is_pcm_timer_trigger == KAL_TRUE || bat_spm_timeout ||
++	    bat_time_after_sleep.tv_sec - bat_last_update_time.tv_sec >= BAT_TASK_PERIOD) {
+ 		mutex_lock(&bat_mutex);
+ 		spm_wake_up_bat = KAL_TRUE;
+ 		BAT_thread();
+diff --git a/drivers/power/mediatek/mt2601/battery_meter.c b/drivers/power/mediatek/mt2601/battery_meter.c
+index ea5f5eaa..20243c62 100644
+--- a/drivers/power/mediatek/mt2601/battery_meter.c
++++ b/drivers/power/mediatek/mt2601/battery_meter.c
+@@ -3516,7 +3516,12 @@ static int battery_meter_resume(struct platform_device *dev)
+     sleep_time = sleep_time % 60;
+ #endif
+ 
+-	bat_spm_timeout = true;
++	/* Only a sleep as long as the SPM battery timer counts as an SPM timeout (battery_meter_suspend starts
++	 * the count again after one). Setting it on every resume made battery_resume run the whole battery
++	 * update, about 20 ms of AUXADC reads, on each wake from suspend, which with Wi-Fi and Bluetooth is
++	 * one every second or two. */
++	if (_g_bat_sleep_total_time >= g_spm_timer)
++		bat_spm_timeout = true;
+ 
+ 	if (fg_soc_method == SOC_BY_HW_FG) {
+ //#if defined(SOC_BY_HW_FG)

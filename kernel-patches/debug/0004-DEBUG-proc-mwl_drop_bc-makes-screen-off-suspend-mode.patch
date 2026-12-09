@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 19:50:39 +0100
+Subject: [PATCH] DEBUG: /proc/mwl_drop_bc makes screen-off suspend mode drop
+ broadcast frames (test only)
+
+---
+ .../connectivity/wlan/gen3/common/wlan_oid.c  |  4 ++-
+ .../wlan/gen3/include/mwl_stats.h             |  2 ++
+ .../connectivity/wlan/gen3/nic/nic_rx.c       | 31 +++++++++++++++++++
+ 3 files changed, 36 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/common/wlan_oid.c b/drivers/misc/mediatek/connectivity/wlan/gen3/common/wlan_oid.c
+index e9ceaa9c..226b2d4d 100755
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/common/wlan_oid.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/common/wlan_oid.c
+@@ -1268,6 +1268,7 @@
+ *******************************************************************************
+ */
+ #include "precomp.h"
++#include "mwl_stats.h"
+ #include "mgmt/rsn.h"
+ #include "gl_wext.h"
+ #include "debug.h"
+@@ -7066,7 +7067,8 @@ wlanoidSetCurrentPacketFilter(IN P_ADAPTER_T prAdapter,
+ 		u4SetRxPacketFilter = prAdapter->u4OsPacketFilter;
+ 		if (prAdapter->prGlueInfo->fgIsInSuspendMode)
+ 			u4SetRxPacketFilter &=
+-				~(PARAM_PACKET_FILTER_MULTICAST | PARAM_PACKET_FILTER_ALL_MULTICAST);
++				~(PARAM_PACKET_FILTER_MULTICAST | PARAM_PACKET_FILTER_ALL_MULTICAST |
++				  (mwl_drop_bc ? PARAM_PACKET_FILTER_BROADCAST : 0));
+ #endif
+ 		DBGLOG(OID, INFO, "[MC debug] u4PacketFilter=%x, IsSuspend=%d\n",
+ #if CFG_SUPPORT_DROP_MC_PACKET
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h b/drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h
+index 11d2661b..54444089 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h
+@@ -13,4 +13,6 @@ struct mwl_stats {
+ 	unsigned long ind[2][4];	/* packets handed to Linux: [unicast, group][ARP, IPv4, IPv6, other] */
+ };
+ extern struct mwl_stats mwl_stats;
++/* echo 1 > /proc/mwl_drop_bc: the screen-off suspend mode also drops broadcast frames (test only: ARP stops) */
++extern int mwl_drop_bc;
+ #endif
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+index 4512ffd9..606b4e4b 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+@@ -1031,6 +1031,36 @@ Add per station flow control when STA is in PS
+ #include <linux/seq_file.h>
+ 
+ struct mwl_stats mwl_stats;
++int mwl_drop_bc;
++
++static int mwl_drop_bc_show(struct seq_file *m, void *v)
++{
++	seq_printf(m, "%d\n", mwl_drop_bc);
++	return 0;
++}
++
++static int mwl_drop_bc_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, mwl_drop_bc_show, NULL);
++}
++
++static ssize_t mwl_drop_bc_write(struct file *file, const char __user *buf, size_t len, loff_t *off)
++{
++	char c;
++
++	if (len < 1 || get_user(c, buf))
++		return -EINVAL;
++	mwl_drop_bc = c == '1';
++	return len;
++}
++
++static const struct file_operations mwl_drop_bc_fops = {
++	.open = mwl_drop_bc_open,
++	.read = seq_read,
++	.write = mwl_drop_bc_write,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
+ 
+ static int mwl_stats_show(struct seq_file *m, void *v)
+ {
+@@ -1068,6 +1098,7 @@ static const struct file_operations mwl_stats_fops = {
+ static int __init mwl_stats_init(void)
+ {
+ 	proc_create("mwl_stats", 0444, NULL, &mwl_stats_fops);
++	proc_create("mwl_drop_bc", 0644, NULL, &mwl_drop_bc_fops);
+ 	return 0;
+ }
+ late_initcall(mwl_stats_init);

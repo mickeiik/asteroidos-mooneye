@@ -1,0 +1,220 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 17:35:12 +0100
+Subject: [PATCH] DEBUG: Wi-Fi wake counters in /proc/mwl_stats instead of
+ per-frame log lines
+
+---
+ .../wlan/gen3/include/mwl_stats.h             | 16 +++++
+ .../mediatek/connectivity/wlan/gen3/nic/nic.c |  4 +-
+ .../connectivity/wlan/gen3/nic/nic_rx.c       | 66 +++++++++++++++++--
+ .../connectivity/wlan/gen3/os/linux/gl_kal.c  | 10 ++-
+ .../wlan/gen3/os/linux/hif/sdio/sdio.c        |  3 +-
+ 5 files changed, 87 insertions(+), 12 deletions(-)
+ create mode 100644 drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h b/drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h
+new file mode 100644
+index 00000000..11d2661b
+--- /dev/null
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/include/mwl_stats.h
+@@ -0,0 +1,16 @@
++/* DEBUG (mooneye): Wi-Fi wake accounting, read with cat /proc/mwl_stats. */
++#ifndef _MWL_STATS_H
++#define _MWL_STATS_H
++struct mwl_stats {
++	unsigned long irq;		/* SDIO interrupts (each can wake the SoC from suspend) */
++	unsigned long ist;		/* interrupt status reads with a cause set */
++	unsigned long rx_data;		/* RX data frames from the chip */
++	unsigned long ev[256];		/* firmware events by ID */
++	unsigned long mgmt[16];		/* RX management frames by subtype */
++	unsigned long act_grp_own;	/* action frames to a group address, BSSID = our AP */
++	unsigned long act_grp_foreign;	/* action frames to a group address, other BSSID */
++	unsigned long act_uc;		/* action frames to us */
++	unsigned long ind[2][4];	/* packets handed to Linux: [unicast, group][ARP, IPv4, IPv6, other] */
++};
++extern struct mwl_stats mwl_stats;
++#endif
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+index bac2b711..6bcd7e62 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+@@ -815,6 +815,7 @@
+ ********************************************************************************
+ */
+ #include "precomp.h"
++#include "mwl_stats.h"
+ 
+ /*******************************************************************************
+ *                              C O N S T A N T S
+@@ -1276,7 +1277,8 @@ WLAN_STATUS nicProcessIST(IN P_ADAPTER_T prAdapter)
+ 		HAL_MCR_RD(prAdapter, MCR_WHISR, &u4IntStatus);
+ #endif /* CFG_SDIO_INTR_ENHANCE */
+ 
+-		pr_info("mwl: ist[%u] whisr=%08x\n", i, u4IntStatus);
++		if (u4IntStatus)
++			mwl_stats.ist++;
+ 
+ 		if (u4IntStatus & ~(WHIER_DEFAULT | WHIER_FW_OWN_BACK_INT_EN)) {
+ 			DBGLOG(INTR, WARN, "Un-handled HISR %#lx, HISR = %#lx (HIER:0x%lx)\n",
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+index 7642e7e7..4512ffd9 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+@@ -1026,6 +1026,51 @@ Add per station flow control when STA is in PS
+ */
+ #include "precomp.h"
+ #include "que_mgt.h"
++#include "mwl_stats.h"
++#include <linux/proc_fs.h>
++#include <linux/seq_file.h>
++
++struct mwl_stats mwl_stats;
++
++static int mwl_stats_show(struct seq_file *m, void *v)
++{
++	static const char *const ind[] = { "arp", "ipv4", "ipv6", "other" };
++	int i;
++
++	seq_printf(m, "jiffies %lu\nirq %lu\nist %lu\nrx_data %lu\n", jiffies, mwl_stats.irq, mwl_stats.ist,
++		   mwl_stats.rx_data);
++	for (i = 0; i < 256; i++)
++		if (mwl_stats.ev[i])
++			seq_printf(m, "event_0x%02x %lu\n", i, mwl_stats.ev[i]);
++	for (i = 0; i < 16; i++)
++		if (mwl_stats.mgmt[i])
++			seq_printf(m, "mgmt_subtype_%d %lu\n", i, mwl_stats.mgmt[i]);
++	seq_printf(m, "action_group_own_bss %lu\naction_group_foreign_bss %lu\naction_unicast %lu\n",
++		   mwl_stats.act_grp_own, mwl_stats.act_grp_foreign, mwl_stats.act_uc);
++	for (i = 0; i < 4; i++)
++		seq_printf(m, "to_linux_unicast_%s %lu\nto_linux_group_%s %lu\n", ind[i], mwl_stats.ind[0][i], ind[i],
++			   mwl_stats.ind[1][i]);
++	return 0;
++}
++
++static int mwl_stats_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, mwl_stats_show, NULL);
++}
++
++static const struct file_operations mwl_stats_fops = {
++	.open = mwl_stats_open,
++	.read = seq_read,
++	.llseek = seq_lseek,
++	.release = single_release,
++};
++
++static int __init mwl_stats_init(void)
++{
++	proc_create("mwl_stats", 0444, NULL, &mwl_stats_fops);
++	return 0;
++}
++late_initcall(mwl_stats_init);
+ 
+ #ifndef LINUX
+ #include <limits.h>
+@@ -2726,6 +2771,7 @@ VOID nicRxProcessEventPacket(IN P_ADAPTER_T prAdapter, IN OUT P_SW_RFB_T prSwRfb
+ 
+ 	prEvent = (P_WIFI_EVENT_T) prSwRfb->pucRecvBuff;
+ 	prGlueInfo = prAdapter->prGlueInfo;
++	mwl_stats.ev[prEvent->ucEID]++;
+ 
+ 	if (prEvent->ucEID != EVENT_ID_DEBUG_MSG)
+ 		DBGLOG(RX, EVENT, "RX EVENT: ID[0x%02X] SEQ[%u] LEN[%u]\n",
+@@ -3092,7 +3138,6 @@ VOID nicRxProcessEventPacket(IN P_ADAPTER_T prAdapter, IN OUT P_SW_RFB_T prSwRfb
+ 
+ 			/* DBGLOG(RX, INFO, ("ucSleepyState = %d\n", prEventSleepyNotify->ucSleepyState)); */
+ 
+-			pr_info("mwl: sleepy state=%u fwown=%d\n", prEventSleepyNotify->ucSleepyState, prAdapter->fgIsFwOwn);
+ 			prAdapter->fgWiFiInSleepyState = (BOOLEAN) (prEventSleepyNotify->ucSleepyState);
+ 
+ #if CFG_SUPPORT_MULTITHREAD
+@@ -3549,9 +3594,17 @@ VOID nicRxProcessMgmtPacket(IN P_ADAPTER_T prAdapter, IN OUT P_SW_RFB_T prSwRfb)
+ 	nicRxFillRFB(prAdapter, prSwRfb);
+ 
+ 	ucSubtype = (*(PUINT_8) (prSwRfb->pvHeader) & MASK_FC_SUBTYPE) >> OFFSET_OF_FC_SUBTYPE;
+-	pr_info("mwl: mgmt subtype=%u len=%u hdr=%*ph body=%*ph\n", ucSubtype, prSwRfb->u2PacketLen,
+-		24, prSwRfb->pvHeader, prSwRfb->u2PacketLen > 24 ? min(prSwRfb->u2PacketLen - 24, 32) : 0,
+-		(PUINT_8) prSwRfb->pvHeader + 24);
++	mwl_stats.mgmt[ucSubtype]++;
++	if (ucSubtype == 13 && prSwRfb->u2PacketLen >= 24) {
++		PUINT_8 h = (PUINT_8) prSwRfb->pvHeader;
++
++		if (!(h[4] & 1))
++			mwl_stats.act_uc++;
++		else if (prAdapter->prAisBssInfo && !memcmp(h + 16, prAdapter->prAisBssInfo->aucBSSID, 6))
++			mwl_stats.act_grp_own++;
++		else
++			mwl_stats.act_grp_foreign++;
++	}
+ 
+ #if CFG_RX_PKTS_DUMP
+ 	{
+@@ -3656,9 +3709,8 @@ VOID nicRxProcessRFBs(IN P_ADAPTER_T prAdapter)
+ 			while (QUEUE_IS_NOT_EMPTY(prTempRfbList)) {
+ 				QUEUE_REMOVE_HEAD(prTempRfbList, prSwRfb, P_SW_RFB_T);
+ 
+-				pr_info("mwl: rx type=%u sw=%04x len=%u hdr=%*ph\n", prSwRfb->ucPacketType,
+-					prSwRfb->prRxStatus ? prSwRfb->prRxStatus->u2PktTYpe : 0xffff, prSwRfb->u2PacketLen,
+-					prSwRfb->pvHeader ? 24 : 0, prSwRfb->pvHeader);
++				if (prSwRfb->ucPacketType == RX_PKT_TYPE_RX_DATA)
++					mwl_stats.rx_data++;
+ 				switch (prSwRfb->ucPacketType) {
+ 				case RX_PKT_TYPE_RX_DATA:
+ #if CFG_SUPPORT_SNIFFER
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
+index faec8181..abfd2f2c 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
+@@ -837,6 +837,7 @@
+ #include "gl_kal.h"
+ #include "gl_wext.h"
+ #include "precomp.h"
++#include "mwl_stats.h"
+ #if CFG_SUPPORT_AGPS_ASSIST
+ #include <net/netlink.h>
+ #endif
+@@ -1301,6 +1302,11 @@ WLAN_STATUS kalRxIndicateOnePkt(IN P_GLUE_INFO_T prGlueInfo, IN PVOID pvPkt)
+ 	ASSERT(pvPkt);
+ 
+ 	prSkb = pvPkt;
++	if (prSkb->len >= ETH_HLEN) {
++		u16 t = (prSkb->data[12] << 8) | prSkb->data[13];
++
++		mwl_stats.ind[prSkb->data[0] & 1][t == ETH_P_ARP ? 0 : t == ETH_P_IP ? 1 : t == ETH_P_IPV6 ? 2 : 3]++;
++	}
+ #if DBG && 0
+ 	do {
+ 		PUINT_8 pu4Head = (PUINT_8) &prSkb->cb[0];
+@@ -2887,9 +2893,7 @@ int hif_thread(void *data)
+ 		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rHifThreadWakeLock))
+ 			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
+ 
+-		pr_info("mwl: hif flags=%lx fwown=%d sleepy=%d\n", prGlueInfo->ulFlag,
+-			prGlueInfo->prAdapter->fgIsFwOwn, prGlueInfo->prAdapter->fgWiFiInSleepyState);
+-		wlanAcquirePowerControl(prGlueInfo->prAdapter);
++			wlanAcquirePowerControl(prGlueInfo->prAdapter);
+ 
+ 		/* Handle Interrupt */
+ 		if (test_and_clear_bit(GLUE_FLAG_INT_BIT, &prGlueInfo->ulFlag)) {
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c
+index 58e59f67..da5148e1 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c
+@@ -183,6 +183,7 @@
+ 
+ #if defined(MT6630)
+ #include "mt6630_reg.h"
++#include "mwl_stats.h"
+ #endif
+ 
+ #if CFG_DBG_GPIO_PINS		/* FIXME: move to platform or custom header */
+@@ -420,7 +421,7 @@ static INT_32 mtk_sdio_interrupt(MTK_WCN_HIF_SDIO_CLTCTX cltCtx)
+ 
+ 	ret = mtk_wcn_hif_sdio_writel(cltCtx, MCR_WHLPCR, WHLPCR_INT_EN_CLR);
+ 
+-	pr_info("mwl: irq\n");
++	mwl_stats.irq++;
+ 	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rIntrWakeLock);
+ 
+ 	set_bit(GLUE_FLAG_INT_BIT, &prGlueInfo->ulFlag);

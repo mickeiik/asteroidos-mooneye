@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 14:17:21 +0100
+Subject: [PATCH] DEBUG: log Wi-Fi power handshake (mwl:)
+
+---
+ drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c     | 2 +-
+ .../misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c | 3 ++-
+ drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c  | 7 +++++++
+ .../misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c | 2 ++
+ .../connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c        | 1 +
+ 5 files changed, 13 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+index ab77c270..bac2b711 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+@@ -1276,7 +1276,7 @@ WLAN_STATUS nicProcessIST(IN P_ADAPTER_T prAdapter)
+ 		HAL_MCR_RD(prAdapter, MCR_WHISR, &u4IntStatus);
+ #endif /* CFG_SDIO_INTR_ENHANCE */
+ 
+-		/* DBGLOG(INIT, TRACE, ("u4IntStatus: 0x%x\n", u4IntStatus)); */
++		pr_info("mwl: ist[%u] whisr=%08x\n", i, u4IntStatus);
+ 
+ 		if (u4IntStatus & ~(WHIER_DEFAULT | WHIER_FW_OWN_BACK_INT_EN)) {
+ 			DBGLOG(INTR, WARN, "Un-handled HISR %#lx, HISR = %#lx (HIER:0x%lx)\n",
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c
+index 93a86dda..82f8eb2a 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c
+@@ -297,7 +297,7 @@ VOID nicpmSetFWOwn(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgEnableGlobalInt)
+ 		return;
+ 	} else {
+ 		if (nicProcessIST(prAdapter) != WLAN_STATUS_NOT_INDICATING) {
+-			DBGLOG(INIT, STATE, "FW OWN Failed due to pending INT\n");
++			pr_info("mwl: fw own refused, pending int\n");
+ 			/* pending interrupts */
+ 			return;
+ 		}
+@@ -313,6 +313,7 @@ VOID nicpmSetFWOwn(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgEnableGlobalInt)
+ 			/* if set firmware own not successful (possibly pending interrupts), */
+ 			/* indicate an own clear event */
+ 			HAL_MCR_WR(prAdapter, MCR_WHLPCR, WHLPCR_FW_OWN_REQ_CLR);
++			pr_info("mwl: fw own not taken\n");
+ 
+ 			return;
+ 		}
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+index b5668cbb..7642e7e7 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+@@ -3092,6 +3092,7 @@ VOID nicRxProcessEventPacket(IN P_ADAPTER_T prAdapter, IN OUT P_SW_RFB_T prSwRfb
+ 
+ 			/* DBGLOG(RX, INFO, ("ucSleepyState = %d\n", prEventSleepyNotify->ucSleepyState)); */
+ 
++			pr_info("mwl: sleepy state=%u fwown=%d\n", prEventSleepyNotify->ucSleepyState, prAdapter->fgIsFwOwn);
+ 			prAdapter->fgWiFiInSleepyState = (BOOLEAN) (prEventSleepyNotify->ucSleepyState);
+ 
+ #if CFG_SUPPORT_MULTITHREAD
+@@ -3548,6 +3549,9 @@ VOID nicRxProcessMgmtPacket(IN P_ADAPTER_T prAdapter, IN OUT P_SW_RFB_T prSwRfb)
+ 	nicRxFillRFB(prAdapter, prSwRfb);
+ 
+ 	ucSubtype = (*(PUINT_8) (prSwRfb->pvHeader) & MASK_FC_SUBTYPE) >> OFFSET_OF_FC_SUBTYPE;
++	pr_info("mwl: mgmt subtype=%u len=%u hdr=%*ph body=%*ph\n", ucSubtype, prSwRfb->u2PacketLen,
++		24, prSwRfb->pvHeader, prSwRfb->u2PacketLen > 24 ? min(prSwRfb->u2PacketLen - 24, 32) : 0,
++		(PUINT_8) prSwRfb->pvHeader + 24);
+ 
+ #if CFG_RX_PKTS_DUMP
+ 	{
+@@ -3652,6 +3656,9 @@ VOID nicRxProcessRFBs(IN P_ADAPTER_T prAdapter)
+ 			while (QUEUE_IS_NOT_EMPTY(prTempRfbList)) {
+ 				QUEUE_REMOVE_HEAD(prTempRfbList, prSwRfb, P_SW_RFB_T);
+ 
++				pr_info("mwl: rx type=%u sw=%04x len=%u hdr=%*ph\n", prSwRfb->ucPacketType,
++					prSwRfb->prRxStatus ? prSwRfb->prRxStatus->u2PktTYpe : 0xffff, prSwRfb->u2PacketLen,
++					prSwRfb->pvHeader ? 24 : 0, prSwRfb->pvHeader);
+ 				switch (prSwRfb->ucPacketType) {
+ 				case RX_PKT_TYPE_RX_DATA:
+ #if CFG_SUPPORT_SNIFFER
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
+index 99acffbf..faec8181 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
+@@ -2887,6 +2887,8 @@ int hif_thread(void *data)
+ 		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rHifThreadWakeLock))
+ 			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
+ 
++		pr_info("mwl: hif flags=%lx fwown=%d sleepy=%d\n", prGlueInfo->ulFlag,
++			prGlueInfo->prAdapter->fgIsFwOwn, prGlueInfo->prAdapter->fgWiFiInSleepyState);
+ 		wlanAcquirePowerControl(prGlueInfo->prAdapter);
+ 
+ 		/* Handle Interrupt */
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c
+index 1be1a61e..58e59f67 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/hif/sdio/sdio.c
+@@ -420,6 +420,7 @@ static INT_32 mtk_sdio_interrupt(MTK_WCN_HIF_SDIO_CLTCTX cltCtx)
+ 
+ 	ret = mtk_wcn_hif_sdio_writel(cltCtx, MCR_WHLPCR, WHLPCR_INT_EN_CLR);
+ 
++	pr_info("mwl: irq\n");
+ 	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rIntrWakeLock);
+ 
+ 	set_bit(GLUE_FLAG_INT_BIT, &prGlueInfo->ulFlag);
