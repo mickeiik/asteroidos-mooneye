@@ -1,0 +1,62 @@
+#!/bin/sh
+# asteroid-launcher-ambient-fix: stop the always-on display from redrawing on every resume from suspend.
+#
+# asteroid-launcher (lipstick/src/compositor/lipstickcompositor.cpp, since commit 1142612b5d, 2026-10-19)
+# arms its ambient minute tick as a CLOCK_REALTIME_ALARM timerfd with TFD_TIMER_CANCEL_ON_SET. The kernel
+# cancels such timers whenever the wall clock moves against CLOCK_MONOTONIC, which it does on every resume
+# (hrtimers_resume -> clock_was_set; upstream kernels do the same in timerfd_resume). read() then fails with
+# ECANCELED, and ambientAlarmFired() ignores that and redraws anyway: every Wi-Fi, Bluetooth or timer wake
+# powers up the display path (DSI PLL, overlay engine) and pushes two frames to the panel.
+#
+# The patch checks the read() result. On ECANCELED it asks the timer how long until it expires (the one-shot
+# alarm stays armed through a cancel):
+#   - expired (the minute changed; also when the alarm's own wake was the resume) -> redraw, as before;
+#   - more than 60 s away (the clock was set back)                                  -> redraw, as before;
+#   - otherwise the minute on screen is still right -> no redraw, release the EPOLLWAKEUP hold.
+# Source of the patch: tools/launcher-ambient-fix/ (cave.S, hook.S). The stock file is never modified: it is
+# copied to a tmpfs, patched there, verified, given the stock file capabilities, and bind-mounted over the
+# original before the user session starts. Known files: stock md5 -> fixed md5.
+SRC=/usr/bin/asteroid-launcher
+DIR=/run/asteroid-launcher-fix
+DST=$DIR/asteroid-launcher
+grep -q " $SRC " /proc/mounts && { echo "asteroid-launcher-ambient-fix: already applied"; exit 0; }
+sum=$(md5sum "$SRC" | cut -d' ' -f1)
+case "$sum" in
+  2280ad0abb104673b6a3e14e9e8ee9fd) want=92cb261ed314fd219fea2e89d5072a26 ;;  # nightly 2026-12-07
+  *) echo "asteroid-launcher-ambient-fix: unknown launcher $sum, leaving it alone"; exit 0 ;;
+esac
+
+# SRC[$1, $1+$2) to stdout. Offsets and lengths are multiples of 4. BusyBox dd has no conv=notrunc and
+# no byte-granular skip, so copy in 4-byte blocks up to a page boundary and in pages after that.
+slice() {
+  o=$1; n=$2
+  h=$(( (4096 - o % 4096) % 4096 )); [ $h -gt $n ] && h=$n
+  [ $h -gt 0 ] && dd if="$SRC" bs=4 skip=$((o / 4)) count=$((h / 4)) 2>/dev/null
+  o=$((o + h)); n=$((n - h)); b=$((n / 4096))
+  [ $b -gt 0 ] && dd if="$SRC" bs=4096 skip=$((o / 4096)) count=$b 2>/dev/null
+  o=$((o + b * 4096)); n=$((n - b * 4096))
+  [ $n -gt 0 ] && dd if="$SRC" bs=4 skip=$((o / 4)) count=$((n / 4)) 2>/dev/null
+  return 0
+}
+
+# Own tmpfs: /run is nosuid, and a nosuid mount would drop the launcher's file capabilities
+# (cap_wake_alarm for the alarm timer, cap_block_suspend for EPOLLWAKEUP).
+mkdir -p "$DIR" || exit 1
+grep -q " $DIR " /proc/mounts || mount -t tmpfs -o mode=0755,size=4m asteroid-launcher-fix "$DIR" || exit 1
+{
+  slice 0 $((0xa4))
+  printf '\144\157\026\000\144\157\026\000'  # executable segment p_filesz/p_memsz 0x166f08 -> 0x166f64
+  slice $((0xac)) $((0x83650 - 0xac))
+  printf '\054\216\003\352'                  # 0x83650, after read(): b 0x166f08
+  slice $((0x83654)) $((0x166f08 - 0x83654))
+  # 0x166f08, zero padding at the end of the executable segment, still in its last page: cave.S
+  printf '\000\000\120\343\022\000\000\252\004\160\055\345\020\320\115\342\204\000\224\345\015\020\240\341'
+  printf '\142\161\000\343\000\000\000\357\000\000\120\343\010\040\235\005\014\060\235\005\020\320\215\342'
+  printf '\004\160\235\344\006\000\000\032\003\020\222\341\004\000\000\012\074\000\122\343\002\000\000\252'
+  printf '\004\000\240\341\324\151\374\353\304\161\374\352\220\000\204\342\273\161\374\352'
+  tail -c +$((0x166f64 + 1)) "$SRC"
+} > "$DST" || exit 1
+got=$(md5sum "$DST" | cut -d' ' -f1)
+[ "$got" = "$want" ] || { echo "asteroid-launcher-ambient-fix: verify failed ($got)"; rm -f "$DST"; exit 1; }
+chmod 0755 "$DST" && setcap "$(getcap "$SRC" | cut -d' ' -f2-)" "$DST" || { rm -f "$DST"; exit 1; }
+mount --bind "$DST" "$SRC" && echo "asteroid-launcher-ambient-fix: applied ($sum -> $got)"
