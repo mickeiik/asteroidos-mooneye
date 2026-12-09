@@ -31,6 +31,7 @@ timer=
 
 if [ "$1" = expire ]; then
     # Called by the grace timer: re-check everything, the screen or power may have changed meanwhile.
+    systemctl stop mooneye-wifi-grace.timer 2>/dev/null
     case "$(mcetool 2>/dev/null | grep 'Display state:')" in *off*) ;; *) exit 0 ;; esac
     if ! powered && [ ! -e "$KEEP" ]; then
         log "wifi off (screen off ${GRACE}s, on battery)"
@@ -63,7 +64,9 @@ decide() {
         fi
     elif [ -z "$timer" ] && wifi_on; then
         cancel_timer
-        systemd-run -q --unit="$UNIT" --on-active="$GRACE" --timer-property=WakeSystem=yes \
+        # An absolute time: a relative --on-active timer with WakeSystem=yes kept re-firing every ~45 s here.
+        systemd-run -q --unit="$UNIT" --on-calendar="$(date -d @$(( $(date +%s) + GRACE )) '+%F %T')" \
+            --timer-property=WakeSystem=yes \
             --timer-property=AccuracySec=1s "$0" expire
         timer=1
     fi

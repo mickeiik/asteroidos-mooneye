@@ -384,7 +384,7 @@ prints decimal, and only input longer than 5 characters writes. No PMIC register
 
 ## Battery drain (2026-12-09)
 
-With Wi-Fi up the watch barely sleeps. Off USB, with the screen off and no phone connected, the fuel gauge read:
+Wi-Fi is the drain. Off USB, with the screen off and no phone connected, the fuel gauge read:
 
 | 20 min each | Gauge | Average |
 |---|---|---|
@@ -393,11 +393,12 @@ With Wi-Fi up the watch barely sleeps. Off USB, with the screen off and no phone
 
 The battery is healthy (`charge_full` 278 of 300 mAh design).
 
-- **The cause: Wi-Fi interrupts every suspend.** With Wi-Fi on, autosleep tried to suspend 3.4 times a second (433 attempts in 126 s, 305 failed). Each suspend that got through was ended within milliseconds by the Wi-Fi chip's external interrupt (`WAKE UP BY: EINT :0x2000`, 127 of 127 wakeups). Most other attempts aborted because the driver's `WLAN tx_thread` wake lock was active. With Wi-Fi off: 116 attempts in 645 s, and the only wakeup source was `EINT :0x10000` (charger polling, about every 10 s on a charger).
-- **What each wake carries: no data.** A trace showed the chain SDIO interrupt (`ksdioirqd/mmc1`) → `hif_thread` → `tx_thread` (213 times in 15 s awake). Wi-Fi carried 2 TX and 1 RX packets in 20 s. With the driver's INTR/RX/TX/REQ debug levels raised (`/proc/net/wlan/dbg_level`), the wakes logged no RX frames or firmware events. So the chip interrupts on each suspend attempt without any traffic; the exact trigger in the driver or firmware isn't found. Power save is off (CAM) because power save breaks Bluetooth ("Bluetooth connections").
-- **Side costs of the loop.** The kernel logs ~40 lines per attempt (7,400 lines a minute). journald wrote them to eMMC (232 MB), which kept `systemd-journald` and `mmcqd/0` busy. Each resume also powers the display path on and off (`dispsys_wakelock`). The journal is now in RAM (`overlay/etc/systemd/journald.conf.d/mooneye.conf`).
-- **The fix: Wi-Fi only when it's useful,** as Wear OS does (it keeps Wi-Fi off while the phone is connected over Bluetooth). `mooneye-wifi-screen` turns Wi-Fi off when the watch is on battery and the screen has been off for 60 s, and back on when the screen turns on or a charger/USB is connected. It reapplies wake-on-WLAN `disconnect` after each power-on. To keep Wi-Fi on regardless (SSH over Wi-Fi off the cradle): `touch /run/mooneye-wifi-keep`. Log: `/run/mooneye-wifi-screen.log`.
-- Kernel wakeup and sleep numbers: `/sys/kernel/debug/wakeup_sources` and `/sys/kernel/debug/suspend_stats` (root). Don't read `/sys/power/wakeup_count` in scripts: it blocks while a wakeup event is in progress. `sleep` in scripts only counts time awake, so use systemd timers with `WakeSystem=yes` for wall-clock steps. `tools/battlog.sh` logs the gauge and wakeup sources.
+- **The watch slept through both phases.** `tools/battlog.sh` counts CPU time: over the 40-minute test the CPU was awake about 5 minutes, all of it in the stretch on USB before the test started. So the 60 mA isn't the watch staying awake. It is most likely the Wi-Fi radio itself: power save is off (CAM, always listening) because power save breaks Bluetooth ("Bluetooth connections"). Not measured directly.
+- **On a charger it's different.** There the watch thrashed: autosleep tried to suspend 3.4 times a second (433 attempts in 126 s, 305 failed). Each suspend that got through was ended within milliseconds by the Wi-Fi chip's interrupt (`WAKE UP BY: EINT :0x2000`), and most others aborted on the driver's `WLAN tx_thread` wake lock. A trace showed SDIO interrupt → `hif_thread` → `tx_thread` with almost no traffic (2 TX, 1 RX packets in 20 s), and the driver's debug levels showed no RX frames or firmware events. With Wi-Fi off, 116 attempts in 645 s, woken only by `EINT :0x10000` (charger polling). The trigger in the driver or firmware isn't found.
+- **Side cost:** the kernel logs ~40 lines per suspend attempt (7,400 a minute while thrashing). journald wrote them to eMMC (232 MB). The journal is now in RAM (`overlay/etc/systemd/journald.conf.d/mooneye.conf`).
+- **The fix: Wi-Fi only when it's useful,** as Wear OS does (it keeps Wi-Fi off while the phone is connected over Bluetooth). `mooneye-wifi-screen` turns Wi-Fi off when the watch is on battery and the screen has been off for 60 s, and back on when the screen turns on or a charger/USB is connected. It reapplies wake-on-WLAN `disconnect` after each power-on. Tested off the cradle with the phone connected: Wi-Fi went off 60–72 s after the screen went off, came back within a second of the screen turning on and reconnected in about 2 s, and the phone's Bluetooth LE link stayed up. To keep Wi-Fi on regardless (SSH over Wi-Fi off the cradle): `touch /run/mooneye-wifi-keep`. Log: `/run/mooneye-wifi-screen.log`.
+- **Timers on this watch:** a shell `sleep` only counts time awake, so a grace period written as `sleep 60` never ended while the watch slept. A relative systemd timer (`--on-active` with `WakeSystem=yes`) kept re-firing every ~45 s. An absolute `--on-calendar` time with `WakeSystem=yes` fires once, also while suspended.
+- Kernel wakeup and sleep numbers: `/sys/kernel/debug/wakeup_sources` and `/sys/kernel/debug/suspend_stats` (root). Don't read `/sys/power/wakeup_count` in scripts: it blocks while a wakeup event is in progress.
 
 ## Feature status
 
@@ -410,7 +411,7 @@ The battery is healthy (`charge_full` 278 of 300 mAh design).
 | Bluetooth | good | factory address; **pairs with Gadgetbridge, shows notifications, stays connected through sleep**; needs Wi-Fi power save off, which our overlay now leaves off (see [Bluetooth connections](#bluetooth-connections)) |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
-| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save is left off because it breaks Bluetooth connections. Turned off on battery with the screen off: with it up the watch barely sleeps (60 mA vs about 6 mA), see "Battery drain" |
+| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save is left off because it breaks Bluetooth connections. Turned off on battery with the screen off: with it up the watch draws 60 mA vs about 6 mA, see "Battery drain" |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
 | Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
