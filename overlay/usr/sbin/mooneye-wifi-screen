@@ -29,8 +29,23 @@ log() { echo "$(date '+%F %T') $*"; }
 display=on
 timer=
 
+if [ "$1" = expire ]; then
+    # Called by the grace timer: re-check everything, the screen or power may have changed meanwhile.
+    case "$(mcetool 2>/dev/null | grep 'Display state:')" in *off*) ;; *) exit 0 ;; esac
+    if ! powered && [ ! -e "$KEEP" ]; then
+        log "wifi off (screen off ${GRACE}s, on battery)"
+        connmanctl disable wifi >/dev/null
+    fi
+    exit 0
+fi
+
+# The grace period is a systemd timer with WakeSystem=yes: it counts wall-clock time and fires even while the
+# watch is suspended (a shell "sleep" only counts time awake, and the watch sleeps most of the time).
+UNIT=mooneye-wifi-grace
 cancel_timer() {
-    [ -n "$timer" ] && kill "$timer" 2>/dev/null
+    # An elapsed transient timer stays loaded; clear it so the next systemd-run can reuse the name.
+    systemctl stop "$UNIT.timer" "$UNIT.service" 2>/dev/null
+    systemctl reset-failed "$UNIT.timer" "$UNIT.service" 2>/dev/null
     timer=
 }
 
@@ -47,9 +62,10 @@ decide() {
               done ) &
         fi
     elif [ -z "$timer" ] && wifi_on; then
-        # The timer runs in a subshell and reports back through the same pipe as the other events.
-        ( sleep "$GRACE"; echo "GRACE_EXPIRED" ) >&3 &
-        timer=$!
+        cancel_timer
+        systemd-run -q --unit="$UNIT" --on-active="$GRACE" --timer-property=WakeSystem=yes \
+            --timer-property=AccuracySec=1s "$0" expire
+        timer=1
     fi
 }
 
@@ -69,19 +85,15 @@ while read -r line <&3; do
     case "$line" in
     *'string "off"'*)
         display=off
+        log "display off"
         wifi_on && mtk-wifi-cmd wlan0 "SETSUSPENDMODE 1" >/dev/null
         decide ;;
     *'string "on"'* | *'string "dimmed"'*)
         case "$line" in *'"on"'*) display=on ;; *) display=dimmed ;; esac
+        log "display $display"
         decide
         wifi_on && mtk-wifi-cmd wlan0 "SETSUSPENDMODE 0" >/dev/null ;;
     *power_supply*)
         decide ;;
-    GRACE_EXPIRED)
-        timer=
-        if [ "$display" = off ] && ! powered && [ ! -e "$KEEP" ]; then
-            log "wifi off (screen off ${GRACE}s, on battery)"
-            connmanctl disable wifi >/dev/null
-        fi ;;
     esac
 done
