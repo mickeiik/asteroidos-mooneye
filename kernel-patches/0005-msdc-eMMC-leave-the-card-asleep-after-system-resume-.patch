@@ -1,0 +1,276 @@
+From 1530d81c9a02d0691e4257057dfa35fef3225edd Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 22:01:01 +0100
+Subject: [PATCH 5/6] msdc eMMC: leave the card asleep after system resume
+ until its next command
+
+System suspend puts the eMMC to sleep (CMD5) and turns its VCC off; resume powered it back up,
+busy-waited 10 ms and woke it (CMD5, CMD7) on every wake, although most wakes never touch storage.
+The MMC core now resumes the card on first use (MMC_CAP_RUNTIME_RESUME), and the host turns VCC
+back on just before the next command. Commands sent outside the block layer (debug ioctls) wake
+the card through runtime PM first. Also: the ext_csd ioctl left the host claimed when copy_to_user
+failed.
+---
+ drivers/mmc/host/mediatek/mt2601/dbg.c        |  4 +-
+ drivers/mmc/host/mediatek/mt2601/mt_sd_misc.c | 21 ++++---
+ drivers/mmc/host/mediatek/mt2601/mtk_sd.h     |  5 ++
+ drivers/mmc/host/mediatek/mt2601/sd.c         | 56 ++++++++++++++++---
+ 4 files changed, 64 insertions(+), 22 deletions(-)
+
+diff --git a/drivers/mmc/host/mediatek/mt2601/dbg.c b/drivers/mmc/host/mediatek/mt2601/dbg.c
+index 71abb290..939333d0 100644
+--- a/drivers/mmc/host/mediatek/mt2601/dbg.c
++++ b/drivers/mmc/host/mediatek/mt2601/dbg.c
+@@ -514,7 +514,7 @@ static int sd_multi_rw_compare_slave(int host_num, int read, uint address)
+         return -1;
+     }
+ 
+-    mmc_claim_host(host_ctl->mmc);
++    msdc_claim_card(host_ctl);
+ 
+     memset(&msdc_data, 0, sizeof(struct mmc_data));
+     memset(&msdc_mrq, 0, sizeof(struct mmc_request));
+@@ -588,7 +588,7 @@ static int sd_multi_rw_compare_slave(int host_num, int read, uint address)
+             printk("pid[%d][%s]: data compare failed!! \n", current->pid, __func__);*/
+     }
+ 
+-    mmc_release_host(host_ctl->mmc);
++    msdc_release_card(host_ctl);
+ 
+     if (msdc_cmd.error)
+         result = msdc_cmd.error;
+diff --git a/drivers/mmc/host/mediatek/mt2601/mt_sd_misc.c b/drivers/mmc/host/mediatek/mt2601/mt_sd_misc.c
+index 5eac4332..184bbfc1 100644
+--- a/drivers/mmc/host/mediatek/mt2601/mt_sd_misc.c
++++ b/drivers/mmc/host/mediatek/mt2601/mt_sd_misc.c
+@@ -184,7 +184,7 @@ static int simple_sd_ioctl_multi_rw(struct msdc_ioctl* msdc_ctl)
+     BUG_ON(!host_ctl->mmc);
+     BUG_ON(!host_ctl->mmc->card);
+ 
+-    mmc_claim_host(host_ctl->mmc);
++    msdc_claim_card(host_ctl);
+ 
+ #if DEBUG_MMC_IOCTL
+     printk("user want access %d partition\n",msdc_ctl->partition);
+@@ -319,7 +319,7 @@ static int simple_sd_ioctl_multi_rw(struct msdc_ioctl* msdc_ctl)
+     }
+ 
+ multi_end:
+-    mmc_release_host(host_ctl->mmc);
++    msdc_release_card(host_ctl);
+ 
+     if (ret) {
+         msdc_ctl->result = ret;
+@@ -359,7 +359,7 @@ static int simple_sd_ioctl_single_rw(struct msdc_ioctl* msdc_ctl)
+     BUG_ON(!host_ctl->mmc);
+     BUG_ON(!host_ctl->mmc->card);
+ 
+-    mmc_claim_host(host_ctl->mmc);
++    msdc_claim_card(host_ctl);
+ 
+ #if DEBUG_MMC_IOCTL
+     printk("user want access %d partition\n",msdc_ctl->partition);
+@@ -495,7 +495,7 @@ static int simple_sd_ioctl_single_rw(struct msdc_ioctl* msdc_ctl)
+     }
+ 
+ single_end:
+-    mmc_release_host(host_ctl->mmc);
++    msdc_release_card(host_ctl);
+ 
+     if (ret) {
+         msdc_ctl->result = ret;
+@@ -590,12 +590,13 @@ static int simple_sd_ioctl_get_excsd(struct msdc_ioctl* msdc_ctl)
+     BUG_ON(!host_ctl->mmc);
+     BUG_ON(!host_ctl->mmc->card);
+ 
+-    mmc_claim_host(host_ctl->mmc);
++    msdc_claim_card(host_ctl);
+ 
+ #if DEBUG_MMC_IOCTL
+     printk("user want the extend csd in msdc slot%d \n",msdc_ctl->host_num);
+ #endif
+     mmc_send_ext_csd(host_ctl->mmc->card,l_buf);
++    msdc_release_card(host_ctl);  /* before the returns below, which used to leave the host claimed */
+     if (copy_to_user(msdc_ctl->buffer, l_buf, 512))
+         return -EFAULT;
+ 
+@@ -612,8 +613,6 @@ static int simple_sd_ioctl_get_excsd(struct msdc_ioctl* msdc_ctl)
+     if (copy_to_user(msdc_ctl->buffer, l_buf, 512))
+         return -EFAULT;
+ 
+-    mmc_release_host(host_ctl->mmc);
+-
+     return 0;
+ 
+ }
+@@ -1091,7 +1090,7 @@ static int simple_mmc_erase_func(unsigned int start, unsigned int size)
+     BUG_ON(!host->mmc);
+     BUG_ON(!host->mmc->card);
+ 
+-    mmc_claim_host(host->mmc);
++    msdc_claim_card(host);
+ 
+     if(mmc_can_discard(host->mmc->card))
+     {
+@@ -1116,7 +1115,7 @@ static int simple_mmc_erase_func(unsigned int start, unsigned int size)
+ #endif
+ 
+ end:
+-    mmc_release_host(host->mmc);
++    msdc_release_card(host);
+ 
+     return 0;
+ }
+@@ -1144,7 +1143,7 @@ static int simple_sd_ioctl_erase_selected_area(struct msdc_ioctl* msdc_ctl)
+ 
+     card = host_ctl->mmc->card;
+ 
+-    mmc_claim_host(host_ctl->mmc);
++    msdc_claim_card(host_ctl);
+ 
+     if ( mmc_card_mmc(card) ) {
+         mmc_send_ext_csd(host_ctl->mmc->card,l_buf);
+@@ -1192,7 +1191,7 @@ static int simple_sd_ioctl_erase_selected_area(struct msdc_ioctl* msdc_ctl)
+ 	err = mmc_erase(card, from, nr, arg);
+ out:
+ 
+-    mmc_release_host(host_ctl->mmc);
++    msdc_release_card(host_ctl);
+ 
+     msdc_ctl->result=err;
+ 
+diff --git a/drivers/mmc/host/mediatek/mt2601/mtk_sd.h b/drivers/mmc/host/mediatek/mt2601/mtk_sd.h
+index 2d4a2ddd..79b8822a 100644
+--- a/drivers/mmc/host/mediatek/mt2601/mtk_sd.h
++++ b/drivers/mmc/host/mediatek/mt2601/mtk_sd.h
+@@ -1389,6 +1389,7 @@ struct msdc_host
+     u8                          power_mode;     /* host power mode */
+     u8                          card_inserted;  /* card inserted ? */
+     u8                          suspend;        /* host suspended ? */
++    u8                          emmc_vcc_off;   /* eMMC asleep with VCC off until its next command */
+     u8                          reserved;
+     u8                          app_cmd;        /* for app command */
+     u32                         app_cmd_arg;
+@@ -1440,6 +1441,10 @@ struct dma_addr{
+    struct dma_addr *next;
+ };
+ 
++/* Claim the host for commands sent outside the block layer: wakes the eMMC first if it is still asleep. */
++void msdc_claim_card(struct msdc_host *host);
++void msdc_release_card(struct msdc_host *host);
++
+ static inline unsigned int uffs(unsigned int x)
+ {
+     unsigned int r = 1;
+diff --git a/drivers/mmc/host/mediatek/mt2601/sd.c b/drivers/mmc/host/mediatek/mt2601/sd.c
+index 0ebbba99..dffc9deb 100644
+--- a/drivers/mmc/host/mediatek/mt2601/sd.c
++++ b/drivers/mmc/host/mediatek/mt2601/sd.c
+@@ -2296,6 +2296,44 @@ static void msdc_restore_emmc_setting(struct msdc_host *host)
+     sdr_set_field(MSDC_PATCH_BIT1, MSDC_PATCH_BIT1_BUSY_MA, host->saved_para.write_busy_margin);
+     sdr_set_field(MSDC_PATCH_BIT1, MSDC_PATCH_BIT1_CRC_MA, host->saved_para.write_crc_margin);
+ }
++
++/*
++ * System suspend puts the eMMC to sleep (CMD5) and turns its VCC off. It stays that way until its next
++ * command: the MMC core wakes the card only on first use (MMC_CAP_RUNTIME_RESUME), so a wake that never
++ * touches storage skips the power-up, the 10 ms settle time and the CMD5/CMD7 round trip.
++ * Called with the host claimed, before the command is sent.
++ */
++static void msdc_emmc_vcc_on(struct msdc_host *host)
++{
++    void __iomem *base = host->base;
++
++    if (!host->emmc_vcc_off)
++        return;
++    msdc_ungate_clock(host);
++    msdc_reset_hw(host->id);
++    msdc_pin_config(host, MSDC_PIN_PULL_UP);
++    host->power_control(host, 1);
++    usleep_range(10000, 11000);
++    msdc_restore_emmc_setting(host);
++    host->emmc_vcc_off = 0;
++    msdc_gate_clock(host, 1);
++}
++
++void msdc_claim_card(struct msdc_host *host)
++{
++    if (host->hw->host_function == MSDC_EMMC && host->mmc->card)
++        mmc_get_card(host->mmc->card);  /* resumes the card if it is asleep */
++    else
++        mmc_claim_host(host->mmc);
++}
++
++void msdc_release_card(struct msdc_host *host)
++{
++    if (host->hw->host_function == MSDC_EMMC && host->mmc->card)
++        mmc_put_card(host->mmc->card);
++    else
++        mmc_release_host(host->mmc);
++}
+ //BEGIN Light 2013/04/30
+ static void msdc_change_clock_parameters(struct msdc_host *host){
+     if ( host->hw->host_function == MSDC_SD && msdc_clock_ddr_sdr_select[host->id]!=0 ) {
+@@ -2350,7 +2388,8 @@ static void msdc_pm(pm_message_t state, void *data)
+         //printk(KERN_ERR "g_emmc_mode_switch1 %d\n", g_emmc_mode_switch); //Light
+         if(host->hw->flags & MSDC_SYS_SUSPEND){ /* set for card */
+ 
+-            if((g_emmc_mode_switch == 0) && host->hw->host_function == MSDC_EMMC && host->mmc->card && mmc_card_mmc(host->mmc->card)){
++            if((g_emmc_mode_switch == 0) && host->hw->host_function == MSDC_EMMC && host->mmc->card && mmc_card_mmc(host->mmc->card)
++               && !host->emmc_vcc_off){  /* else still off since the last suspend: nothing to save */
+                 msdc_save_emmc_setting(host);
+ 
+                 if ( host->mmc->caps & MMC_CAP_WAIT_WHILE_BUSY ) {
+@@ -2370,6 +2409,7 @@ static void msdc_pm(pm_message_t state, void *data)
+                 host->power_control(host,0);
+                 msdc_pin_config(host, MSDC_PIN_PULL_DOWN);
+                 //msdc_pin_reset (host, MSDC_PIN_PULL_DOWN); //Comment out by Cool
++                host->emmc_vcc_off = 1;
+             }
+ 
+         } else {
+@@ -2398,14 +2438,7 @@ static void msdc_pm(pm_message_t state, void *data)
+ 
+         if(host->hw->flags & MSDC_SYS_SUSPEND) { /* will not set for WIFI */
+ 
+-            if((g_emmc_mode_switch == 0) && host->hw->host_function == MSDC_EMMC && host->mmc->card && mmc_card_mmc(host->mmc->card)){
+-                msdc_reset_hw(host->id);
+-                //msdc_pin_reset (host, MSDC_PIN_PULL_UP); //Comment out by Cool
+-                msdc_pin_config(host, MSDC_PIN_PULL_UP);
+-                host->power_control(host,1);
+-                mdelay(10);
+-                msdc_restore_emmc_setting(host);
+-            }
++            /* eMMC: VCC stays off until its next command, see msdc_emmc_vcc_on(). */
+             /* (void)mmc_resume_host(host->mmc); */
+         } else {
+             host->mmc->pm_flags |= MMC_PM_IGNORE_PM_NOTIFY;
+@@ -5065,6 +5098,8 @@ static void msdc_ops_request(struct mmc_host *mmc, struct mmc_request *mrq)
+     BUG_ON(mmc == NULL);
+     BUG_ON(mrq == NULL);
+ 
++    msdc_emmc_vcc_on(host);
++
+     if ((host->hw->host_function == MSDC_SDIO) &&
+         !(host->trans_lock.active))
+         __pm_stay_awake(&host->trans_lock);
+@@ -5149,6 +5184,8 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
+         power_mode[ios->power_mode], vdd[ios->vdd], timing[ios->timing]);
+ #endif
+ 
++    msdc_emmc_vcc_on(host);  /* or msdc_restore_emmc_setting() would later undo these settings */
++
+     spin_lock(&host->lock);
+     if(ios->timing == MMC_TIMING_UHS_DDR50)
+         ddr = 1;
+@@ -6558,6 +6595,7 @@ static int msdc_drv_probe(struct platform_device *pdev)
+ 
+     if (hw->host_function == MSDC_EMMC) {
+ 	mmc->pm_flags |= MMC_PM_KEEP_POWER;
++	mmc->caps |= MMC_CAP_RUNTIME_RESUME;  /* wake the card on first use after resume */
+     }
+ 
+     host = mmc_priv(mmc);
+-- 
+2.56.1
+

@@ -1,0 +1,101 @@
+From bd450c75af9737be8354e81f29f213183aec531f Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 22:02:14 +0100
+Subject: [PATCH 6/6] mmc block: skip cache flushes when nothing was written
+ since the last one
+
+The kernel syncs filesystems before every system suspend, and ext4 then asks for a cache flush
+even when it has nothing to write. Each flush woke the eMMC (runtime resume) and sent CMD6. A
+card-wide flag, cleared when a write or raw command is issued with the host claimed and set when
+a flush starts, lets the block driver complete such a flush without touching the card.
+---
+ drivers/mmc/card/block.c              | 22 +++++++++++++++++++++-
+ drivers/mmc/host/mediatek/mt2601/sd.c |  5 +++--
+ include/linux/mmc/card.h              |  1 +
+ 3 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/mmc/card/block.c b/drivers/mmc/card/block.c
+index 8d169d5a..7e98e035 100644
+--- a/drivers/mmc/card/block.c
++++ b/drivers/mmc/card/block.c
+@@ -719,6 +719,8 @@ static int __mmc_blk_ioctl_cmd(struct mmc_card *card, struct mmc_blk_data *md,
+ 	if (!card || !md || !idata)
+ 		return -EINVAL;
+ 
++	WRITE_ONCE(card->cache_clean, false);  /* a raw command may write */
++
+ 	if (md->area_type & MMC_BLK_DATA_AREA_RPMB)
+ 		is_rpmb = true;
+ 
+@@ -1504,9 +1506,12 @@ static int mmc_blk_issue_flush(struct mmc_queue *mq, struct request *req)
+ 	struct mmc_card *card = md->queue.card;
+ 	int ret = 0;
+ 
++	WRITE_ONCE(card->cache_clean, true);  /* host claimed: no write can start before the flush ends */
+ 	ret = mmc_flush_cache(card);
+-	if (ret)
++	if (ret) {
++		WRITE_ONCE(card->cache_clean, false);
+ 		ret = -EIO;
++	}
+ 
+ #ifdef CONFIG_MMC_SIMULATE_MAX_SPEED
+ 	else if (atomic_read(&mq->cache_size)) {
+@@ -2398,10 +2403,25 @@ static int mmc_blk_issue_rq(struct mmc_queue *mq, struct request *req)
+ 	unsigned long flags;
+ 	unsigned int cmd_flags = req ? req->cmd_flags : 0;
+ 
++	/*
++	 * Nothing was written since the last flush (the kernel syncs before every system suspend): no
++	 * command to send, and no need to wake the card for it.
++	 */
++	if (req && (cmd_flags & REQ_FLUSH) && !mq->mqrq_prev->req &&
++	    READ_ONCE(card->cache_clean)) {
++		mq->flags &= ~MMC_QUEUE_NEW_REQUEST;
++		blk_end_request_all(req, 0);
++		return 0;
++	}
++
+ 	if (req && !mq->mqrq_prev->req)
+ 		/* claim host only for the first request */
+ 		mmc_get_card(card);
+ 
++	/* Host claimed: a flush running on another partition's queue finished before this write. */
++	if (req && !(cmd_flags & REQ_FLUSH) && rq_data_dir(req) == WRITE)
++		WRITE_ONCE(card->cache_clean, false);
++
+ 	ret = mmc_blk_part_switch(card, md);
+ 	if (ret) {
+ 		if (req) {
+diff --git a/drivers/mmc/host/mediatek/mt2601/sd.c b/drivers/mmc/host/mediatek/mt2601/sd.c
+index dffc9deb..7fde894b 100644
+--- a/drivers/mmc/host/mediatek/mt2601/sd.c
++++ b/drivers/mmc/host/mediatek/mt2601/sd.c
+@@ -2321,9 +2321,10 @@ static void msdc_emmc_vcc_on(struct msdc_host *host)
+ 
+ void msdc_claim_card(struct msdc_host *host)
+ {
+-    if (host->hw->host_function == MSDC_EMMC && host->mmc->card)
++    if (host->hw->host_function == MSDC_EMMC && host->mmc->card) {
+         mmc_get_card(host->mmc->card);  /* resumes the card if it is asleep */
+-    else
++        WRITE_ONCE(host->mmc->card->cache_clean, false);  /* these commands may write */
++    } else
+         mmc_claim_host(host->mmc);
+ }
+ 
+diff --git a/include/linux/mmc/card.h b/include/linux/mmc/card.h
+index 0a34757a..2d905a2a 100644
+--- a/include/linux/mmc/card.h
++++ b/include/linux/mmc/card.h
+@@ -267,6 +267,7 @@ struct mmc_card {
+ #define MMC_STATE_DOING_BKOPS	(1<<5)		/* card is doing BKOPS */
+ #define MMC_STATE_SUSPENDED	(1<<6)		/* card is suspended */
+ #define MMC_STATE_SLEEP		(1<<21)		/* card is sleep */
++	bool			cache_clean;	/* nothing written since the last cache flush */
+ 	unsigned int		quirks; 	/* card quirks */
+ #define MMC_QUIRK_LENIENT_FN0	(1<<0)		/* allow SDIO FN0 writes outside of the VS CCCR range */
+ #define MMC_QUIRK_BLKSZ_FOR_BYTE_MODE (1<<1)	/* use func->cur_blksize */
+-- 
+2.56.1
+

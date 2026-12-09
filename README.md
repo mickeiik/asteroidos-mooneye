@@ -82,6 +82,10 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
 (partition table), 1.3 GB in all. Each file matches a sha256 taken on the watch (`SHA256SUMS`). `boot`, `system` and
 `recovery` are the stock Wear OS ones (`boot` on the watch has been AsteroidOS since 2026-12-08).
 
+`backup/2026-12-09/boot.img`: the `boot` partition before our kernel was flashed: the AsteroidOS nightly boot image
+(`images/asteroidos-nightly/asteroid-mooneye-boot.img`) followed by zero padding. Restore with
+`fastboot flash boot backup/2026-12-09/boot.img`.
+
 ## Changes to the nightly
 
 - USB: the nightly's `usb-moded` mode switches fail on mooneye (every mode falls back to "Charging" within seconds; known
@@ -118,6 +122,15 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   and bind-mounted over the original. Patch source: `tools/launcher-ambient-fix/`.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
+- Kernel: `boot` holds our kernel since 2026-12-09 (build #17, `tools/build-kernel.sh`): the nightly's kernel
+  source (AsteroidOS patches) plus `kernel-patches/0001`–`0006`, no debug patches, same ramdisk. Its source branch is
+  `mooneye-release` in `src/kernel-mooneye`. Flashed image verified against the partition; after a real reboot
+  Wi-Fi, Bluetooth (factory address) and suspend work. The previous `boot` is in `backup/2026-12-09/`.
+- Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
+  so something changed it on the watch at some point (not found; it is not redone at boot). systemd refused
+  paths through it ("unsafe path transition" from `systemd-tmpfiles`) and `systemd-resolved` failed at every boot
+  ("Failed to connect to system bus: Permission denied"). Set back to root:root 0755 on 2026-12-09; after a reboot
+  it stays so, and `systemd-resolved` runs.
 - GPS: `/init.rc` starts `mnld` and creates its folders; `mooneye-gps-epo.timer` downloads orbit predictions;
   `mooneye-gps-guard.timer` turns the GPS off when its client died; `mnl.prop` turns the debug log off. See
   [GPS](#gps).
@@ -460,7 +473,7 @@ full suspend/resume of the SoC (autosleep re-suspends at once, so bursts give cy
   (`probes/fwscan.c`, about 1 ms each) but not firmware RAM, and neither the watch's MAC address nor the BSSID is in
   0x60000000–0x60400000 or 0x81000000–0x81080000, so the MAC receive-filter block (where a "drop other BSS" bit
   would be) isn't located.
-- **So the cost of each wake was cut instead** (kernel patches 0002–0004, RAM-booted, not flashed):
+- **So the cost of each wake was cut instead** (kernel patches 0002–0004, flashed since 2026-12-09):
   - The battery driver ran its whole update (about 20 ms of PMIC ADC reads) and sent 3 `power_supply` uevents (udev,
     mce, D-Bus) on **every** resume: `battery_meter_resume` set `bat_spm_timeout` unconditionally. Now only after a
     sleep as long as the SPM battery timer, or when 10 s of real time passed; uevents only when a reported value
@@ -478,9 +491,24 @@ full suspend/resume of the SoC (autosleep re-suspends at once, so bursts give cy
   | + Wi-Fi wake lock fix | 11.2 % | 1.2 /s | 90 ms (cycle 54 ms, re-suspends at once) |
 
   Gauge over the last run: 187 → 183 mAh in 607 s, about 24 mA (1 mAh resolution: 18–30 mA).
-- **Still per wake:** ~25 ms suspend + ~13 ms resume + thaw. The eMMC is powered off at each suspend and the
-  controller busy-waits 10 ms after powering it back on (`msdc_pm`, `mdelay(10)`), even for wakes that never touch
-  storage. Not changed yet.
+- **The eMMC no longer wakes with the SoC** (kernel patches 0005–0006, flashed). At each suspend the MMC core put
+  the card to sleep (CMD5) and the host driver turned its VCC off; at each resume the driver turned VCC on,
+  busy-waited 10 ms (`mdelay(10)` in `msdc_pm`) and the core woke the card (CMD5, CMD7). Over 305 s off the cradle
+  there were 416 suspend cycles and 11 eMMC writes, so almost no wake needs storage.
+  - 0005: the MMC core resumes the card on first use (`MMC_CAP_RUNTIME_RESUME`, upstream mechanism) and the
+    host turns VCC on (sleeping 10 ms, not spinning) just before the next command. Commands sent outside the block
+    layer (MediaTek debug ioctls) wake the card through runtime PM first.
+  - 0006: the kernel syncs filesystems before every suspend, and ext4 then asks for a cache flush even with
+    nothing to write; that flush would wake the card every time. The block driver now completes a flush without
+    touching the card when nothing was written since the last one (card-wide flag, cleared with the host claimed).
+  - Result, off the cradle, phone connected, 63 cycles: device suspend 12.0 → 7.5 ms (5.9 ms when the card is
+    already asleep), device resume 13.4 → 3.1 ms (wakes without a battery update). The card's runtime-PM
+    active time did not move during 179 suspend cycles with no I/O. Data check: 4 MB written, read back from the
+    card (page cache dropped): one file after 188 suspend cycles, a second after 27 more; md5 equal both times.
+  - The whole cycle went from 60.5 to 56.8 ms only: the battery update (every 10 s) was a bigger share of this
+    sample's cycles (fewer AWDL frames), and thaw-to-next-suspend took 22.3 ms vs 18.7 ms. Not looked at yet.
+  - Seen with this kernel and not caused by it: the eMMC reports a few CRC errors that the driver retunes and
+    retries (at 5 s and 123 s after boot, before any suspend). Not checked whether the nightly kernel shows them too.
 
 ## Feature status
 
