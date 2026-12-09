@@ -1,15 +1,87 @@
 #!/bin/sh
-# Wi-Fi "suspend mode" follows the screen, as on Android: screen off makes the
-# MT6630 firmware drop broadcast/multicast frames and answer ARP itself, so
-# the watch is not woken for every packet on the network; screen on (or
-# dimmed) brings them back (DHCP, IPv6 router adverts, mDNS).
+# Wi-Fi follows the screen and the charger.
 #
-# mce sends com.nokia.mce.signal.display_status_ind "on" / "dimmed" / "off".
+# 1. Wi-Fi is turned OFF (connman) when the watch is on battery and the screen has been off for $GRACE seconds, and
+#    back ON when the screen turns on or a charger/USB is connected. With Wi-Fi up, the MT6630 interrupts the watch
+#    on almost every suspend attempt, so it barely sleeps: 60 mA average with Wi-Fi on, about 6 mA with it off
+#    (README "Battery drain"). Wear OS does the same thing: Wi-Fi stays off while the phone is connected over Bluetooth.
+#    The phone link is Bluetooth and is not affected.
+# 2. While Wi-Fi is on, its "suspend mode" follows the screen, as on Android: screen off makes the firmware drop
+#    broadcast/multicast frames and answer ARP itself; screen on (or dimmed) brings them back.
+#
+# Keep Wi-Fi on regardless (e.g. for SSH over Wi-Fi off the cradle): touch /run/mooneye-wifi-keep.
+#
+# Inputs: mce's com.nokia.mce.signal.display_status_ind ("on" / "dimmed" / "off") and udev power_supply events.
+# Log: /run/mooneye-wifi-screen.log (in RAM).
 
-dbus-monitor --system "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'" |
-while read -r line; do
+GRACE=${GRACE:-60}
+KEEP=/run/mooneye-wifi-keep
+LOG=/run/mooneye-wifi-screen.log
+exec >>"$LOG" 2>&1
+
+powered() {
+    [ "$(cat /sys/class/power_supply/usb/online 2>/dev/null)" = 1 ] ||
+        [ "$(cat /sys/class/power_supply/ac/online 2>/dev/null)" = 1 ]
+}
+wifi_on() { connmanctl technologies | grep -A3 '/wifi$' | grep -q 'Powered = True'; }
+log() { echo "$(date '+%F %T') $*"; }
+
+display=on
+timer=
+
+cancel_timer() {
+    [ -n "$timer" ] && kill "$timer" 2>/dev/null
+    timer=
+}
+
+decide() {
+    if [ "$display" != off ] || powered || [ -e "$KEEP" ]; then
+        cancel_timer
+        if ! wifi_on; then
+            log "wifi on (display=$display powered=$(powered && echo 1 || echo 0))"
+            connmanctl enable wifi >/dev/null
+            # Re-apply wake-on-WLAN once wlan0 is up again (see mooneye-wifi-on).
+            ( i=0; while [ $i -lt 60 ]; do
+                if ip link show wlan0 | grep -q '<[^>]*\bUP\b'; then wifi-pm wlan0 wowlan disconnect; break; fi
+                sleep 2; i=$((i + 2))
+              done ) &
+        fi
+    elif [ -z "$timer" ] && wifi_on; then
+        # The timer runs in a subshell and reports back through the same pipe as the other events.
+        ( sleep "$GRACE"; echo "GRACE_EXPIRED" ) >&3 &
+        timer=$!
+    fi
+}
+
+FIFO=/run/mooneye-wifi-screen.fifo
+rm -f "$FIFO"; mkfifo "$FIFO"
+exec 3<>"$FIFO"
+
+dbus-monitor --system "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'" >&3 &
+udevadm monitor --udev --subsystem-match=power_supply >&3 &
+
+case "$(mcetool 2>/dev/null | grep 'Display state:')" in
+*off*) display=off ;; *dimmed*) display=dimmed ;; *) display=on ;;
+esac
+decide
+
+while read -r line <&3; do
     case "$line" in
-    *'string "off"'*) mtk-wifi-cmd wlan0 "SETSUSPENDMODE 1" ;;
-    *'string "on"'* | *'string "dimmed"'*) mtk-wifi-cmd wlan0 "SETSUSPENDMODE 0" ;;
+    *'string "off"'*)
+        display=off
+        wifi_on && mtk-wifi-cmd wlan0 "SETSUSPENDMODE 1" >/dev/null
+        decide ;;
+    *'string "on"'* | *'string "dimmed"'*)
+        case "$line" in *'"on"'*) display=on ;; *) display=dimmed ;; esac
+        decide
+        wifi_on && mtk-wifi-cmd wlan0 "SETSUSPENDMODE 0" >/dev/null ;;
+    *power_supply*)
+        decide ;;
+    GRACE_EXPIRED)
+        timer=
+        if [ "$display" = off ] && ! powered && [ ! -e "$KEEP" ]; then
+            log "wifi off (screen off ${GRACE}s, on battery)"
+            connmanctl disable wifi >/dev/null
+        fi ;;
     esac
 done

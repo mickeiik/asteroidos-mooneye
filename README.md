@@ -382,6 +382,23 @@ the screen off and the watch awake over Wi-Fi SSH.
 Register addresses and fields come from the running kernel's `upmu_get_*`/`upmu_set_*` functions; `pmic_access`
 prints decimal, and only input longer than 5 characters writes. No PMIC register was written.
 
+## Battery drain (2026-12-09)
+
+With Wi-Fi up the watch barely sleeps. Off USB, with the screen off and no phone connected, the fuel gauge read:
+
+| 20 min each | Gauge | Average |
+|---|---|---|
+| Wi-Fi on | 102 → 82 mAh | 60 mA (≈ 4.5 h on a full battery) |
+| Wi-Fi off (`connmanctl disable wifi`) | 82 → 80 mAh | ≈ 6 mA (1 mAh resolution, so 3–9 mA) |
+
+The battery is healthy (`charge_full` 278 of 300 mAh design).
+
+- **The cause: Wi-Fi interrupts every suspend.** With Wi-Fi on, autosleep tried to suspend 3.4 times a second (433 attempts in 126 s, 305 failed). Each suspend that got through was ended within milliseconds by the Wi-Fi chip's external interrupt (`WAKE UP BY: EINT :0x2000`, 127 of 127 wakeups). Most other attempts aborted because the driver's `WLAN tx_thread` wake lock was active. With Wi-Fi off: 116 attempts in 645 s, and the only wakeup source was `EINT :0x10000` (charger polling, about every 10 s on a charger).
+- **What each wake carries: no data.** A trace showed the chain SDIO interrupt (`ksdioirqd/mmc1`) → `hif_thread` → `tx_thread` (213 times in 15 s awake). Wi-Fi carried 2 TX and 1 RX packets in 20 s. With the driver's INTR/RX/TX/REQ debug levels raised (`/proc/net/wlan/dbg_level`), the wakes logged no RX frames or firmware events. So the chip interrupts on each suspend attempt without any traffic; the exact trigger in the driver or firmware isn't found. Power save is off (CAM) because power save breaks Bluetooth ("Bluetooth connections").
+- **Side costs of the loop.** The kernel logs ~40 lines per attempt (7,400 lines a minute). journald wrote them to eMMC (232 MB), which kept `systemd-journald` and `mmcqd/0` busy. Each resume also powers the display path on and off (`dispsys_wakelock`). The journal is now in RAM (`overlay/etc/systemd/journald.conf.d/mooneye.conf`).
+- **The fix: Wi-Fi only when it's useful,** as Wear OS does (it keeps Wi-Fi off while the phone is connected over Bluetooth). `mooneye-wifi-screen` turns Wi-Fi off when the watch is on battery and the screen has been off for 60 s, and back on when the screen turns on or a charger/USB is connected. It reapplies wake-on-WLAN `disconnect` after each power-on. To keep Wi-Fi on regardless (SSH over Wi-Fi off the cradle): `touch /run/mooneye-wifi-keep`. Log: `/run/mooneye-wifi-screen.log`.
+- Kernel wakeup and sleep numbers: `/sys/kernel/debug/wakeup_sources` and `/sys/kernel/debug/suspend_stats` (root). Don't read `/sys/power/wakeup_count` in scripts: it blocks while a wakeup event is in progress. `sleep` in scripts only counts time awake, so use systemd timers with `WakeSystem=yes` for wall-clock steps. `tools/battlog.sh` logs the gauge and wakeup sources.
+
 ## Feature status
 
 | Feature | Port wiki | Here |
@@ -393,7 +410,7 @@ prints decimal, and only input longer than 5 characters writes. No PMIC register
 | Bluetooth | good | factory address; **pairs with Gadgetbridge, shows notifications, stays connected through sleep**; needs Wi-Fi power save off, which our overlay now leaves off (see [Bluetooth connections](#bluetooth-connections)) |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
-| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save is left off because it breaks Bluetooth connections. Still wakes the watch often; battery cost not measured |
+| Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save is left off because it breaks Bluetooth connections. Turned off on battery with the screen off: with it up the watch barely sleeps (60 mA vs about 6 mA), see "Battery drain" |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
 | Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
