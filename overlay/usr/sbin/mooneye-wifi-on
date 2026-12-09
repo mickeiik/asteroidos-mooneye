@@ -5,10 +5,10 @@
 # brought the combo chip up, so retry for a while. connman takes wlan0 from there.
 #
 # Then, once connman has brought wlan0 up:
-# - power save stays OFF (the driver's default, always awake, CAM): with it on,
-#   every Bluetooth LE connection to the watch drops within seconds, and stays
-#   broken even after power save or Wi-Fi is turned off again, until the chip
-#   is power-cycled. See README "Bluetooth connections".
+# - power save ON (FAST PS, as stock Android sets it): the driver starts in CAM
+#   (always listening), which costs ~60 mA. Power save used to drop every
+#   Bluetooth LE connection; mt6630-ble-fix (patched chip firmware) fixes that.
+#   See README "Bluetooth connections".
 # - wake-on-WLAN "disconnect": with no WoWLAN configuration at all, cfg80211
 #   disconnects Wi-Fi at every system suspend, and nothing reconnected it.
 #
@@ -46,10 +46,11 @@ fi
 i=0
 while [ $i -lt 120 ]; do
     if ip link show wlan0 | grep -q '<[^>]*\bUP\b'; then
+        wifi-pm wlan0 powersave on
         wifi-pm wlan0 wowlan disconnect
         exit 0
     fi
     sleep 2
     i=$((i + 2))
 done
-echo "wlan0 not up after ${i}s, wake-on-WLAN left off"
+echo "wlan0 not up after ${i}s, power save and wake-on-WLAN left off"

@@ -1,101 +1,15 @@
 #!/bin/sh
-# Wi-Fi follows the power source, and its suspend mode follows the screen.
+# Wi-Fi "suspend mode" follows the screen, as on Android: screen off makes the
+# MT6630 firmware drop broadcast/multicast frames and answer ARP itself, so
+# the watch is not woken for every packet on the network; screen on (or
+# dimmed) brings them back (DHCP, IPv6 router adverts, mDNS).
 #
-# 1. Wi-Fi is ON while a charger or USB is connected, and turned OFF (connman) $GRACE seconds after the watch goes on
-#    battery. With Wi-Fi up the watch draws about 60 mA, against about 6 mA with it off (README "Battery drain").
-#    Wear OS does the same: Wi-Fi stays off while the phone is connected over Bluetooth.
-#    The screen does not switch Wi-Fi on: every Wi-Fi power change drops the phone's Bluetooth LE link for 30-60 s
-#    (the radios share the MT6630), so it only happens when the watch goes on or off the cradle.
-# 2. While Wi-Fi is on, its "suspend mode" follows the screen, as on Android: screen off makes the firmware drop
-#    broadcast/multicast frames and answer ARP itself; screen on (or dimmed) brings them back.
-#
-# Keep Wi-Fi on regardless (e.g. for SSH over Wi-Fi off the cradle): touch /run/mooneye-wifi-keep before unplugging.
-#
-# Inputs: mce's com.nokia.mce.signal.display_status_ind ("on" / "dimmed" / "off") and udev power_supply events.
-# Log: /run/mooneye-wifi-screen.log (in RAM).
+# mce sends com.nokia.mce.signal.display_status_ind "on" / "dimmed" / "off".
 
-GRACE=${GRACE:-60}
-KEEP=/run/mooneye-wifi-keep
-LOG=/run/mooneye-wifi-screen.log
-exec >>"$LOG" 2>&1
-
-powered() {
-    [ "$(cat /sys/class/power_supply/usb/online 2>/dev/null)" = 1 ] ||
-        [ "$(cat /sys/class/power_supply/ac/online 2>/dev/null)" = 1 ]
-}
-wifi_on() { connmanctl technologies | grep -A3 '/wifi$' | grep -q 'Powered = True'; }
-log() { echo "$(date '+%F %T') $*"; }
-
-display=on
-timer=
-
-if [ "$1" = expire ]; then
-    # Called by the grace timer: re-check everything, the screen or power may have changed meanwhile.
-    systemctl stop mooneye-wifi-grace.timer 2>/dev/null
-    if ! powered && [ ! -e "$KEEP" ]; then
-        log "wifi off (on battery for ${GRACE}s)"
-        connmanctl disable wifi >/dev/null
-    fi
-    exit 0
-fi
-
-# The grace period is a systemd timer with WakeSystem=yes: it counts wall-clock time and fires even while the
-# watch is suspended (a shell "sleep" only counts time awake, and the watch sleeps most of the time).
-UNIT=mooneye-wifi-grace
-cancel_timer() {
-    # An elapsed transient timer stays loaded; clear it so the next systemd-run can reuse the name.
-    systemctl stop "$UNIT.timer" "$UNIT.service" 2>/dev/null
-    systemctl reset-failed "$UNIT.timer" "$UNIT.service" 2>/dev/null
-    timer=
-}
-
-decide() {
-    if powered || [ -e "$KEEP" ]; then
-        cancel_timer
-        if ! wifi_on; then
-            log "wifi on (powered=$(powered && echo 1 || echo 0))"
-            connmanctl enable wifi >/dev/null
-            # Re-apply wake-on-WLAN once wlan0 is up again (see mooneye-wifi-on).
-            ( i=0; while [ $i -lt 60 ]; do
-                if ip link show wlan0 | grep -q '<[^>]*\bUP\b'; then wifi-pm wlan0 wowlan disconnect; break; fi
-                sleep 2; i=$((i + 2))
-              done ) &
-        fi
-    elif [ -z "$timer" ] && wifi_on; then
-        cancel_timer
-        # An absolute time: a relative --on-active timer with WakeSystem=yes kept re-firing every ~45 s here.
-        systemd-run -q --unit="$UNIT" --on-calendar="$(date -d @$(( $(date +%s) + GRACE )) '+%F %T')" \
-            --timer-property=WakeSystem=yes \
-            --timer-property=AccuracySec=1s "$0" expire
-        timer=1
-    fi
-}
-
-FIFO=/run/mooneye-wifi-screen.fifo
-rm -f "$FIFO"; mkfifo "$FIFO"
-exec 3<>"$FIFO"
-
-dbus-monitor --system "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'" >&3 &
-udevadm monitor --udev --subsystem-match=power_supply >&3 &
-
-case "$(mcetool 2>/dev/null | grep 'Display state:')" in
-*off*) display=off ;; *dimmed*) display=dimmed ;; *) display=on ;;
-esac
-decide
-
-while read -r line <&3; do
+dbus-monitor --system "type='signal',interface='com.nokia.mce.signal',member='display_status_ind'" |
+while read -r line; do
     case "$line" in
-    *'string "off"'*)
-        display=off
-        log "display off"
-        wifi_on && mtk-wifi-cmd wlan0 "SETSUSPENDMODE 1" >/dev/null
-        decide ;;
-    *'string "on"'* | *'string "dimmed"'*)
-        case "$line" in *'"on"'*) display=on ;; *) display=dimmed ;; esac
-        log "display $display"
-        decide
-        wifi_on && mtk-wifi-cmd wlan0 "SETSUSPENDMODE 0" >/dev/null ;;
-    *power_supply*)
-        decide ;;
+    *'string "off"'*) mtk-wifi-cmd wlan0 "SETSUSPENDMODE 1" ;;
+    *'string "on"'* | *'string "dimmed"'*) mtk-wifi-cmd wlan0 "SETSUSPENDMODE 0" ;;
     esac
 done

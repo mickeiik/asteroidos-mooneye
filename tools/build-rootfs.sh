@@ -59,7 +59,15 @@ if [ -d "$HERE/images/nvram" ]; then
     # record) at each Bluetooth power-on and sends its address and radio
     # settings to the chip. Without it, it writes defaults to
     # /data/bluetooth/BT.cfg, and fails when that folder is missing.
-    cp "$HERE/images/nvram/BT_Addr" "$STAGE/data/BT_Addr"
+    # Like stock libbluetooth_mtk, replace sleep bytes 1-4 (record offset 19-22)
+    # with ro.mediatek.bt.sleep=0x00100010: 03 40 1f 40 1f -> 03 10 00 10 00.
+    # These made LE links fail until mt6630-ble-fix; see README.
+    python3 -I - "$HERE/images/nvram/BT_Addr" "$STAGE/data/BT_Addr" <<'PY'
+import sys
+r = bytearray(open(sys.argv[1], 'rb').read())
+r[19:23] = bytes([0x10, 0x00, 0x10, 0x00])
+open(sys.argv[2], 'wb').write(r)
+PY
     chmod 0644 "$STAGE/data/BT_Addr"
 else
     echo "warning: no images/nvram; Wi-Fi will get a new MAC at every boot" >&2

@@ -1,5 +1,5 @@
 [Unit]
-Description=Wi-Fi follows the power source (off on battery); its suspend mode follows the screen
+Description=Wi-Fi suspend mode follows the screen (drop broadcasts while it is off)
 After=dbus.service mce.service mooneye-wifi-on.service
 
 [Service]
