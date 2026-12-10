@@ -548,7 +548,7 @@ networks, so the AWDL frames above no longer reach the SoC.
   every 10 s: 693 of 693 pings answered; 6 broadcast ARPs lost, 4 in "set" phases and 2 in "clear" ones (about one
   in a hundred, as before this change).
 - **Off the cradle (2026-12-10, afternoon)**, same debug kernel, screen off, no Bluetooth link, watch lying still:
-  `offcradle-ab.sh`-style session, 10-minute phases (bit clear / set, four of each), wall time slept with
+  `probes/offcradle-ab.sh` (with `rfcr-ab.sh`, `awake.sh`, `bsleep` and `currlog` in /tmp on the watch), 10-minute phases (bit clear / set, four of each), wall time slept with
   `probes/bsleep`, current from `probes/currlog` every 15 s, figures from `probes/ab.py`:
 
   | 40 min each | Awake | Suspends/min | Wi-Fi interrupts/min | AWDL frames/min | Mean current (all samples) |
