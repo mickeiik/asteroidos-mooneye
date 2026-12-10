@@ -1,0 +1,61 @@
+From 26799cf4e48d7033ae7ed79c6cde4154ed02959c Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 21:07:46 +0100
+Subject: [PATCH] Bluetooth: register SMP before the power-on request enables
+ advertising
+
+A bonded phone reconnects within milliseconds of advertising being
+enabled at power-on, before powered_complete() used to register SMP.
+That link has no SMP channel: the phone's resolvable address is not
+resolved, its LTK request gets a negative reply and its pairing request
+no answer, and the phone drops the link after the 30 s SMP timeout.
+Register SMP in mgmt_powered() before powered_update_hci() instead
+(this also registers it when that request turns out empty).
+---
+ net/bluetooth/mgmt.c | 23 ++++++++++++++---------
+ 1 file changed, 14 insertions(+), 9 deletions(-)
+
+diff --git a/net/bluetooth/mgmt.c b/net/bluetooth/mgmt.c
+index b1b0a1c0..45bc8335 100644
+--- a/net/bluetooth/mgmt.c
++++ b/net/bluetooth/mgmt.c
+@@ -7563,15 +7563,6 @@ static void powered_complete(struct hci_dev *hdev, u8 status, u16 opcode)
+ 
+ 	BT_DBG("status 0x%02x", status);
+ 
+-	if (!status) {
+-		/* Register the available SMP channels (BR/EDR and LE) only
+-		 * when successfully powering on the controller. This late
+-		 * registration is required so that LE SMP can clearly
+-		 * decide if the public address or static address is used.
+-		 */
+-		smp_register(hdev);
+-	}
+-
+ 	hci_dev_lock(hdev);
+ 
+ 	mgmt_pending_foreach(MGMT_OP_SET_POWERED, hdev, settings_rsp, &match);
+@@ -7681,6 +7672,20 @@ int mgmt_powered(struct hci_dev *hdev, u8 powered)
+ 		return 0;
+ 
+ 	if (powered) {
++		/* Register the available SMP channels (BR/EDR and LE) only
++		 * when powering on the controller. This late registration is
++		 * required so that LE SMP can clearly decide if the public
++		 * address or static address is used; the controller is set
++		 * up by now. It must happen before powered_update_hci()
++		 * enables advertising: a bonded central can connect within
++		 * milliseconds, and a link that comes up before SMP exists
++		 * has no SMP channel, so its resolvable address is not
++		 * resolved, its LTK request gets a negative reply and its
++		 * pairing request no answer (the central gives up after the
++		 * 30 s SMP timeout).
++		 */
++		smp_register(hdev);
++
+ 		if (powered_update_hci(hdev) == 0)
+ 			return 0;
+ 
+-- 
+2.56.1
+

@@ -1,4 +1,4 @@
-From 785c9445677d0d3efe0b5ed8829434fa9be4d5dc Mon Sep 17 00:00:00 2001
+From b6c694105552a8d3482b0ff6ceca9a4bc685ad1e Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 17:35:12 +0100
 Subject: [PATCH 3/8] DEBUG: Wi-Fi wake counters in /proc/mwl_stats instead of

@@ -1,4 +1,4 @@
-From 51ea28267a299d7487551c5fdae49297b539ff0e Mon Sep 17 00:00:00 2001
+From 72b38ee7e2173009b611369ace6c37dcc8b4cbe2 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:18:35 +0100
 Subject: [PATCH 5/8] DEBUG: FWREAD/FWWRITE/FWDUMP private commands; driver

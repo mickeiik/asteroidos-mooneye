@@ -122,11 +122,11 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   and bind-mounted over the original. Patch source: `tools/launcher-ambient-fix/`.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09, build #30 since 2026-12-10 evening (`tools/build-kernel.sh`):
-  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0009`, no debug patches, same
+- Kernel: `boot` holds our kernel since 2026-12-09, build #31 since 2026-12-10 evening (`tools/build-kernel.sh`):
+  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0010`, no debug patches, same
   ramdisk. Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`).
   Flashed image verified against the partition; after a real reboot Wi-Fi, Bluetooth and suspend mode work. Earlier
-  `boot` contents: build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
+  `boot` contents: build #30 (0001–0009) in `backup/2026-12-10-k30/`, build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
   `backup/2026-12-10/`, the nightly's kernel in `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
   so something changed it on the watch at some point (not found; it is not redone at boot). systemd refused
@@ -645,15 +645,25 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   −9.4 with build #28; the link held throughout. The #30 run had 32 alarmtimer holds (currlog's alarm meeting the
   minute tick) against 2, so its all-samples figure is if anything high. About 27 h of screen-off standby with
   the phone connected. Flashed 2026-12-10 evening.
-- **Reconnecting after a reboot is up to the phone.** After a watch reboot Gadgetbridge took minutes to come back
-  (once not at all before it was reconnected by hand). The watch advertises at once, connectable, at its public
-  address, every 1.28 s (Linux 4.4 default; seen from the PC). Bluetooth off for 60 s and on again
-  (`probes/advtest.sh`): the phone reconnected after 220 s and 84 s with 1.28 s advertising, 83 s and 83 s with
-  100 ms. The interval makes no difference: Gadgetbridge's default reconnect retries a 5 s direct connection from
-  an Android alarm whose delay doubles up to 64 s (`AutoConnectIntervalReceiver`; `setAndAllowWhileIdle`, which
-  Android may postpone when the phone is idle). Its "reconnect by BLE scan" setting (off by default,
-  `prefs_general_key_auto_reconnect_scan`) instead keeps a low-power scan for the watch's address running while
-  it is away and connects on the first advertisement.
+- **Reconnecting after a reboot (kernel patch 0010, build #31).** After a watch reboot Gadgetbridge took minutes to
+  come back (once not at all before it was reconnected by hand), and Android once showed "can't connect, put it
+  into pairing mode". Two causes, one on each side:
+  - Gadgetbridge's default reconnect retries a 5 s direct connection from an Android alarm whose delay doubles up
+    to 64 s (`AutoConnectIntervalReceiver`; `setAndAllowWhileIdle`). Bluetooth off for 60 s and on again
+    (`probes/advtest.sh`): reconnected after 220, 84, 84, 92 s with the watch advertising every 1.28 s (the Linux
+    4.4 default), 83, 83, 83 s every 100 ms; the interval makes no difference. Its "reconnect by BLE scan" setting
+    (Settings, off by default, `prefs_general_key_auto_reconnect_scan`) keeps a low-power scan for the watch's
+    address running and connects on the first advertisement. It is read only when Gadgetbridge's service starts
+    (quit and reopen the app), and it applies to a device that drops its link, not to one already "Not connected"
+    when the app starts (connect that one once by hand).
+  - With scanning on, the phone connected 13 ms after the watch started advertising (first trial), then waited 30 s
+    (HCI trace: 5, 36, 36, 0, 38, 38, 37, 2 s). The kernel registered SMP (LE pairing and encryption) only when
+    the whole power-on HCI request had completed, after the advertising it enables. On a link that comes up in
+    between there is no SMP: the phone's resolvable address is not resolved to the bonded one, its LTK request
+    got a negative reply and its pairing request no answer, and it dropped the link after the 30 s SMP timeout
+    ("Remote User Terminated"), then reconnected. That is also what Android reports as a lost bond. Patch 0010
+    registers SMP before the request. Build #31, 4 trials: reconnected within the 1 s poll each time, LTK
+    found, link encrypted 0.1 s after connecting; after a real reboot the phone was connected 21 s into boot.
 - **That alarm is the always-on display's minute tick.** At screen timeout mce sends `lpm_ui_mode_ind "enabled"`
   and `display_status_ind "off"`; `asteroid-launcher` (ambient mode) then keeps a `CLOCK_REALTIME_ALARM` timerfd
   that it re-arms for the next minute (seen in `/proc/527/fdinfo`, the only alarm-clock timer besides dsme's

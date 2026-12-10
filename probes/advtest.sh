@@ -1,6 +1,6 @@
 # advtest.sh ADV_INTERVAL(0.625 ms units) OFF_SECONDS: Bluetooth off for OFF_SECONDS (as in a reboot), on again with
-# advtest.sh (probes/): run as root on the watch (systemd-run, it drops the phone link). The phone address is hard-coded.
 # that advertising interval; how long until the phone reconnects (max 600 s).
+# advtest.sh (probes/): run as root on the watch (systemd-run, it drops the phone link). The phone address is hard-coded.
 PH=<old-phone-bt-address>; D=/sys/kernel/debug/bluetooth/hci0
 echo advtest > /sys/power/wake_lock
 echo $1 > $D/adv_max_interval; echo $1 > $D/adv_min_interval; echo $1 > $D/adv_max_interval

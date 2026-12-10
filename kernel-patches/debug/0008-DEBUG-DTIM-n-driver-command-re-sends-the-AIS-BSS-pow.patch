@@ -1,4 +1,4 @@
-From a3154d0d94f3fa1f2313949c70eb46e647aa9f57 Mon Sep 17 00:00:00 2001
+From b8356010f14d87e9e1e6a181532bdd356e53ef26 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 07:03:46 +0100
 Subject: [PATCH 8/8] DEBUG: DTIM <n> driver command re-sends the AIS BSS
