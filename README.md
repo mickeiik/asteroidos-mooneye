@@ -612,6 +612,22 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   left out.) All pings were answered. The cost: with the screen off the chip skips DTIM beacons, so it misses
   broadcast and multicast the AP sends after the ones it skips (broadcast ARP for the watch, for one), and frames
   for the watch wait longer at the AP.
+- **Longer than 10 beacons is far worse** (`probes/dtim2-ab.sh`, debug build #32 on 0001–0010, RAM-booted, off
+  the cradle, screen off, phone connected, 2026-12-10 22:21–23:22; 8-minute phases, two rounds of 10, 20, 30
+  beacons, then Wi-Fi off). Quiet samples (no awake time in the second):
+
+  | Chip wakes every | Round 1 | Round 2 |
+  |---|---|---|
+  | 10 beacons (0008's value) | −8.16 ± 0.23 mA | −8.62 ± 0.22 mA |
+  | 20 beacons | −54.88 ± 0.73 mA | −55.11 ± 0.33 mA |
+  | 30 beacons | −54.18 ± 0.13 mA | −56.70 ± 0.78 mA |
+  | Wi-Fi off | −7.0 mA in every sample until the watch went on the charger, 2 minutes before the end | |
+
+  At 20 and 30 the SoC still slept as usual (1 % awake in the phases without traffic, no Wi-Fi interrupts), so
+  the 55 mA is the chip itself. It read 53–57 mA from the second sample of each phase (15 s in) to the last;
+  going back to 10 brought it to 7–9 mA by the second sample. Why the firmware stays at receive current is inside its
+  encrypted code; the kernel log from those phases had already rotated out. So 10 beacons stays, and Wi-Fi's
+  association now costs about 1.4 mA over Wi-Fi off with the phone connected.
 - **Kernel patch 0008 does this while the screen is off** (flashed 2026-12-10, build #28): in suspend mode the
   driver gives the firmware a DTIM period of about 10 beacons (the multiple of the AP's DTIM nearest to 10 from
   below, here 10) and the AP's own when suspend mode ends; a connection made while the screen is off gets it too,
