@@ -547,7 +547,19 @@ networks, so the AWDL frames above no longer reach the SoC.
   The first phase had no AWDL device active nearby. Meanwhile the PC pinged the watch and sent it a broadcast ARP
   every 10 s: 693 of 693 pings answered; 6 broadcast ARPs lost, 4 in "set" phases and 2 in "clear" ones (about one
   in a hundred, as before this change).
-- **Not measured yet:** the effect on current and wakes off the cradle.
+- **Off the cradle (2026-12-10, afternoon)**, same debug kernel, screen off, no Bluetooth link, watch lying still:
+  `offcradle-ab.sh`-style session, 10-minute phases (bit clear / set, four of each), wall time slept with
+  `probes/bsleep`, current from `probes/currlog` every 15 s, figures from `probes/ab.py`:
+
+  | 40 min each | Awake | Suspends/min | Wi-Fi interrupts/min | AWDL frames/min | Mean current (all samples) |
+  |---|---|---|---|---|---|
+  | bit 17 clear (kernel #17 as flashed) | 17.4 % | 51 | 113 | 60 | −28.5 ± 0.8 mA |
+  | bit 17 set (patch 0007) | 1.3 % | 4.0 | 0.3 | 0 | −13.8 ± 0.5 mA |
+
+  Each phase on its own agreed (clear: −26.3 to −30.4 mA, set: −13.5 to −14.0 mA). The 4 suspends a minute left
+  with the bit set are currlog's own wakes. With the bit set the watch draws about what it draws asleep (quiet
+  samples −12.9 mA): the wakes are gone. On a 278 mAh battery that is about 20 h of screen-off standby instead of
+  about 10 h, with Apple devices nearby.
 - Known gap in `mooneye-wifi-screen`: if Wi-Fi restarts while the screen is off, suspend mode (and so bit 17)
   isn't applied again until the screen next turns off.
 
@@ -584,6 +596,21 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   driver has no DTIM-skip or listen-interval command (`SWCTRL_PS_DTIM_SKIP` is an empty case). What the chip
   does between beacons is inside the encrypted firmware.
 - Some quiet samples read −50 mA: the chip stayed awake a whole second without waking the SoC.
+- **A longer DTIM period cuts it** (debug 0008: `DTIM <n>` re-sends `CMD_ID_INDICATE_PM_BSS_CONNECTED` with DTIM
+  period n instead of the AP's 2; the firmware honours it). Off the cradle, same session as the drop-other-BSS
+  test, bit 17 set, 10-minute phases:
+
+  | | Mean current (all samples) | Unicast to the watch, on the cradle (100 pings 0.37 s apart) |
+  |---|---|---|
+  | AP's DTIM (2), 2 × 10 min | −12.5 ± 0.2 mA | median 1.5 ms, p90 8 ms, max 1.0 s |
+  | DTIM 4, 2 × 10 min | −9.1 ± 0.4 mA | median 1.7 ms, p90 0.65 s, max 2.9 s |
+  | DTIM 10, 1 × 10 min | −7.6 ± 1.0 mA | median 1.6 ms, p90 2.5 s, max 5.9 s |
+
+  (A second DTIM 10 phase read −7.1 mA but had my own SSH polling in it, 37 Wi-Fi interrupts a minute, so it's
+  left out.) All pings were answered. The cost: with the screen off the chip skips DTIM beacons, so it misses
+  broadcast and multicast the AP sends after the ones it skips (broadcast ARP for the watch, for one), and frames
+  for the watch wait longer at the AP. Not in a release kernel.
+
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
 all samples was −31.6 mA, against −12 mA for the 2 quiet ones (awake 21 % of the time, currlog's holds included).
