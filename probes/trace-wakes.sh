@@ -1,0 +1,18 @@
+#!/bin/sh
+# trace-wakes.sh SECONDS: record power/sched/irq/workqueue events for SECONDS of wall time (run as root on the
+# watch, through systemd-run when off the cradle); result in /run/trace.txt, then: probes/wakes.py trace.txt
+T=/sys/kernel/debug/tracing
+echo 0 > $T/tracing_on; echo > $T/trace; echo 8192 > $T/buffer_size_kb
+echo > $T/set_event
+for e in power:suspend_resume power:wakeup_source_activate power:wakeup_source_deactivate power:cpu_idle \
+         sched:sched_switch sched:sched_wakeup irq:irq_handler_entry irq:irq_handler_exit \
+         workqueue:workqueue_execute_start workqueue:workqueue_execute_end timer:hrtimer_expire_entry \
+         mmc:mmc_blk_rw_start; do echo $e >> $T/set_event 2>/dev/null; done
+cat $T/set_event > /run/trace-events.txt
+end=$(( $(date +%s) + $1 ))
+echo 1 > $T/tracing_on
+while [ $(date +%s) -lt $end ]; do sleep 1; done
+echo 0 > $T/tracing_on
+cat $T/trace > /run/trace.txt
+echo > $T/set_event
+echo done > /run/trace-done
