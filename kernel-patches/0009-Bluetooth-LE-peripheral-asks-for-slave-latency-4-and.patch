@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 18:53:05 +0100
+Subject: [PATCH] Bluetooth: LE peripheral asks for slave latency 4 and asks
+ again once the central has set up the link
+
+As a peripheral the watch asked the central (phone) for its configured
+connection interval only when the link's interval was out of range, and
+it sent the link's actual latency and supervision timeout: the connection
+complete event overwrites the hci_conn fields the request was built from.
+The phone then settled on 60 ms with latency 0 about a second after the
+link came up, so the radio listened every 60 ms. The request is now built
+from the device's configured values (hdev, debugfs conn_*), it is also
+sent when the link's latency is below the configured one, and the link is
+checked once more 10 s after it came up. Defaults: latency 4 and a 5 s
+supervision timeout (the phone already used 5 s).
+---
+ include/net/bluetooth/l2cap.h |  2 ++
+ net/bluetooth/hci_core.c      |  7 ++--
+ net/bluetooth/l2cap_core.c    | 67 ++++++++++++++++++++++++++---------
+ 3 files changed, 58 insertions(+), 18 deletions(-)
+
+diff --git a/include/net/bluetooth/l2cap.h b/include/net/bluetooth/l2cap.h
+index 52899291..0f1bea34 100644
+--- a/include/net/bluetooth/l2cap.h
++++ b/include/net/bluetooth/l2cap.h
+@@ -52,6 +52,7 @@
+ #define L2CAP_DISC_REJ_TIMEOUT		msecs_to_jiffies(5000)
+ #define L2CAP_ENC_TIMEOUT		msecs_to_jiffies(5000)
+ #define L2CAP_CONN_TIMEOUT		msecs_to_jiffies(40000)
++#define L2CAP_LE_PARAM_RECHECK		msecs_to_jiffies(10000)
+ #define L2CAP_INFO_TIMEOUT		msecs_to_jiffies(4000)
+ #define L2CAP_MOVE_TIMEOUT		msecs_to_jiffies(4000)
+ #define L2CAP_MOVE_ERTX_TIMEOUT		msecs_to_jiffies(60000)
+@@ -629,6 +630,7 @@ struct l2cap_conn {
+ 	__u8			info_ident;
+ 
+ 	struct delayed_work	info_timer;
++	struct delayed_work	le_param_work;
+ 
+ 	struct sk_buff		*rx_skb;
+ 	__u32			rx_len;
+diff --git a/net/bluetooth/hci_core.c b/net/bluetooth/hci_core.c
+index 85bca498..bd93f548 100644
+--- a/net/bluetooth/hci_core.c
++++ b/net/bluetooth/hci_core.c
+@@ -3265,8 +3265,11 @@ struct hci_dev *hci_alloc_dev(void)
+ 	hdev->le_scan_window = 0x0030;
+ 	hdev->le_conn_min_interval = 0x0028;
+ 	hdev->le_conn_max_interval = 0x0038;
+-	hdev->le_conn_latency = 0x0000;
+-	hdev->le_supv_timeout = 0x002a;
++	/* Slave latency 4: as a peripheral (a watch) the radio may skip up to 4 connection events when it has nothing
++	 * to send, so it listens every ~250-350 ms instead of every 50-70 ms; data from the central waits at most that
++	 * long. The 5 s supervision timeout allows it ((1 + latency) * interval * 2 must stay below it). */
++	hdev->le_conn_latency = 0x0004;
++	hdev->le_supv_timeout = 0x01f4;
+ 	hdev->le_def_tx_len = 0x001b;
+ 	hdev->le_def_tx_time = 0x0148;
+ 	hdev->le_max_tx_len = 0x001b;
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+index af686746..86d99a4b 100644
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1472,6 +1472,45 @@ static void l2cap_conn_start(struct l2cap_conn *conn)
+ 	mutex_unlock(&conn->chan_lock);
+ }
+ 
++/* LE slave: does the link differ from the parameters configured for this device (hdev, debugfs
++ * conn_min_interval, conn_max_interval, conn_latency)? The hci_conn fields hold the link's actual values: the
++ * connection complete and update events overwrite them, so the device's own preference is read from hdev. */
++static bool l2cap_le_param_wanted(struct hci_conn *hcon)
++{
++	struct hci_dev *hdev = hcon->hdev;
++
++	return hcon->le_conn_interval < hdev->le_conn_min_interval ||
++	       hcon->le_conn_interval > hdev->le_conn_max_interval ||
++	       hcon->le_conn_latency < hdev->le_conn_latency;
++}
++
++static void l2cap_le_send_param_req(struct l2cap_conn *conn)
++{
++	struct hci_dev *hdev = conn->hcon->hdev;
++	struct l2cap_conn_param_update_req req;
++
++	req.min = cpu_to_le16(hdev->le_conn_min_interval);
++	req.max = cpu_to_le16(hdev->le_conn_max_interval);
++	req.latency = cpu_to_le16(hdev->le_conn_latency);
++	req.to_multiplier = cpu_to_le16(hdev->le_supv_timeout);
++
++	BT_INFO("%s: asking for interval %u-%u, latency %u, timeout %u (now %u, %u, %u)", hdev->name,
++		hdev->le_conn_min_interval, hdev->le_conn_max_interval, hdev->le_conn_latency,
++		hdev->le_supv_timeout, conn->hcon->le_conn_interval, conn->hcon->le_conn_latency,
++		conn->hcon->le_supv_timeout);
++	l2cap_send_cmd(conn, l2cap_get_ident(conn), L2CAP_CONN_PARAM_UPDATE_REQ, sizeof(req), &req);
++}
++
++/* Once, L2CAP_LE_PARAM_RECHECK after the link came up: if the central has since set parameters other than
++ * this device's, ask for them again. The central has the last word; no further requests on this link. */
++static void l2cap_le_param_recheck(struct work_struct *work)
++{
++	struct l2cap_conn *conn = container_of(work, struct l2cap_conn, le_param_work.work);
++
++	if (l2cap_le_param_wanted(conn->hcon))
++		l2cap_le_send_param_req(conn);
++}
++
+ static void l2cap_le_conn_ready(struct l2cap_conn *conn)
+ {
+ 	struct hci_conn *hcon = conn->hcon;
+@@ -1485,23 +1524,16 @@ static void l2cap_le_conn_ready(struct l2cap_conn *conn)
+ 	if (hcon->out)
+ 		smp_conn_security(hcon, hcon->pending_sec_level);
+ 
+-	/* For LE slave connections, make sure the connection interval
+-	 * is in the range of the minium and maximum interval that has
+-	 * been configured for this connection. If not, then trigger
+-	 * the connection update procedure.
++	/* For LE slave connections, make sure the connection parameters
++	 * are the ones configured for this device. If not, then trigger
++	 * the connection update procedure. The central often changes them
++	 * again once it has set up its side, so check once more later.
+ 	 */
+-	if (hcon->role == HCI_ROLE_SLAVE &&
+-	    (hcon->le_conn_interval < hcon->le_conn_min_interval ||
+-	     hcon->le_conn_interval > hcon->le_conn_max_interval)) {
+-		struct l2cap_conn_param_update_req req;
+-
+-		req.min = cpu_to_le16(hcon->le_conn_min_interval);
+-		req.max = cpu_to_le16(hcon->le_conn_max_interval);
+-		req.latency = cpu_to_le16(hcon->le_conn_latency);
+-		req.to_multiplier = cpu_to_le16(hcon->le_supv_timeout);
+-
+-		l2cap_send_cmd(conn, l2cap_get_ident(conn),
+-			       L2CAP_CONN_PARAM_UPDATE_REQ, sizeof(req), &req);
++	if (hcon->role == HCI_ROLE_SLAVE) {
++		if (l2cap_le_param_wanted(hcon))
++			l2cap_le_send_param_req(conn);
++		queue_delayed_work(hdev->workqueue, &conn->le_param_work,
++				   L2CAP_LE_PARAM_RECHECK);
+ 	}
+ }
+ 
+@@ -1704,6 +1736,8 @@ static void l2cap_conn_del(struct hci_conn *hcon, int err)
+ 	if (conn->info_state & L2CAP_INFO_FEAT_MASK_REQ_SENT)
+ 		cancel_delayed_work_sync(&conn->info_timer);
+ 
++	cancel_delayed_work_sync(&conn->le_param_work);
++
+ 	hcon->l2cap_data = NULL;
+ 	conn->hchan = NULL;
+ 	l2cap_conn_put(conn);
+@@ -7020,6 +7054,7 @@ static struct l2cap_conn *l2cap_conn_add(struct hci_conn *hcon)
+ 	INIT_LIST_HEAD(&conn->users);
+ 
+ 	INIT_DELAYED_WORK(&conn->info_timer, l2cap_info_timeout);
++	INIT_DELAYED_WORK(&conn->le_param_work, l2cap_le_param_recheck);
+ 
+ 	skb_queue_head_init(&conn->pending_rx);
+ 	INIT_WORK(&conn->pending_rx_work, process_pending_rx);
+-- 
+2.56.1
+

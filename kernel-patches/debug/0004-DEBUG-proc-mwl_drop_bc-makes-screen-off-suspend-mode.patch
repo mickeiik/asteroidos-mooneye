@@ -1,4 +1,4 @@
-From 1aedceab51e154bdc62c8e39cfdcd3fd8aa8ce6a Mon Sep 17 00:00:00 2001
+From 1ea26484529b3f19544f234700ec11ba6583e382 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 19:50:39 +0100
 Subject: [PATCH 4/8] DEBUG: /proc/mwl_drop_bc makes screen-off suspend mode

@@ -1,4 +1,4 @@
-From 5355ec1d395971f0ef7abcb8c5b3e33c77a2a16d Mon Sep 17 00:00:00 2001
+From 934a27a90a80b1fb4c406e499c02c82ed3b0476e Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 14:17:21 +0100
 Subject: [PATCH 1/8] DEBUG: log Wi-Fi power handshake (mwl:)

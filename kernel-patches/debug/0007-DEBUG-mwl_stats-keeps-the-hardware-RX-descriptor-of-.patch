@@ -1,4 +1,4 @@
-From b027eeb47c4822c743b2d1ce857e22ac9c1232bf Mon Sep 17 00:00:00 2001
+From 4938867b9858cecc4011d3351409dcf2f666d3be Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 05:13:09 +0100
 Subject: [PATCH 7/8] DEBUG: mwl_stats keeps the hardware RX descriptor of the

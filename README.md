@@ -630,6 +630,21 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   itself doesn't wake the SoC). So the link costs about 2.3 mA while everything sleeps, plus a few samples of
   −57 to −113 mA (the watch awake for something from the phone). About 23 h of screen-off standby with the phone
   connected.
+- **The Bluetooth link now uses slave latency** (kernel patch 0009, build #30). As the peripheral, the watch asked
+  the phone for 50–70 ms with latency 0 (Linux 4.4 sent the link's actual latency, not a configured one: the
+  connection events overwrite the fields the request was built from), and the Pixel settled on 60 ms, latency 0,
+  a second after connecting. The controller refuses to update a link it doesn't lead (`LE Connection Update` from
+  the peripheral: Command Disallowed; no LL parameter request in its LE features), so the L2CAP request is the
+  only way. 0009 builds the request from the device's configured values (latency 4, supervision timeout 5 s;
+  debugfs `conn_latency`, `supervision_timeout`), also sends it when the latency is below the configured one, and
+  checks the link again 10 s after it came up. Captured on a reconnect from Gadgetbridge: the phone moved
+  through 20, 30 (latency 5), 15 and 60 ms (latency 4), then back to 30 ms (latency 5); the 10 s request brought
+  it to **60 ms, latency 4, 5 s** and it stayed there. The radio listens every ~300 ms when the link is idle;
+  phone-to-watch data waits at most that long (a test notification showed at once). 30 min off the cradle,
+  phone connected (`probes/k30bt.sh`): −10.5 ± 0.8 mA over all samples, −8.5 ± 0.14 mA quiet, against −12.2 and
+  −9.4 with build #28; the link held throughout. The #30 run had 32 alarmtimer holds (currlog's alarm meeting the
+  minute tick) against 2, so its all-samples figure is if anything high. About 27 h of screen-off standby with
+  the phone connected.
 - **That alarm is the always-on display's minute tick.** At screen timeout mce sends `lpm_ui_mode_ind "enabled"`
   and `display_status_ind "off"`; `asteroid-launcher` (ambient mode) then keeps a `CLOCK_REALTIME_ALARM` timerfd
   that it re-arms for the next minute (seen in `/proc/527/fdinfo`, the only alarm-clock timer besides dsme's
