@@ -122,12 +122,12 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   and bind-mounted over the original. Patch source: `tools/launcher-ambient-fix/`.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09, build #28 since 2026-12-10 (`tools/build-kernel.sh`): the
-  nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0008`, no debug patches, same ramdisk.
-  Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`). Flashed
-  image verified against the partition; after a real reboot Wi-Fi, Bluetooth and suspend mode work. The `boot`
-  partition before #28 (build #17, patches 0001–0006) is in `backup/2026-12-10/`, the one before our kernel in
-  `backup/2026-12-09/`.
+- Kernel: `boot` holds our kernel since 2026-12-09, build #30 since 2026-12-10 evening (`tools/build-kernel.sh`):
+  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0009`, no debug patches, same
+  ramdisk. Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`).
+  Flashed image verified against the partition; after a real reboot Wi-Fi, Bluetooth and suspend mode work. Earlier
+  `boot` contents: build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
+  `backup/2026-12-10/`, the nightly's kernel in `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
   so something changed it on the watch at some point (not found; it is not redone at boot). systemd refused
   paths through it ("unsafe path transition" from `systemd-tmpfiles`) and `systemd-resolved` failed at every boot
@@ -644,7 +644,7 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   phone connected (`probes/k30bt.sh`): −10.5 ± 0.8 mA over all samples, −8.5 ± 0.14 mA quiet, against −12.2 and
   −9.4 with build #28; the link held throughout. The #30 run had 32 alarmtimer holds (currlog's alarm meeting the
   minute tick) against 2, so its all-samples figure is if anything high. About 27 h of screen-off standby with
-  the phone connected.
+  the phone connected. Flashed 2026-12-10 evening.
 - **That alarm is the always-on display's minute tick.** At screen timeout mce sends `lpm_ui_mode_ind "enabled"`
   and `display_status_ind "off"`; `asteroid-launcher` (ambient mode) then keeps a `CLOCK_REALTIME_ALARM` timerfd
   that it re-arms for the next minute (seen in `/proc/527/fdinfo`, the only alarm-clock timer besides dsme's
