@@ -519,6 +519,43 @@ full suspend/resume of the SoC (autosleep re-suspends at once, so bursts give cy
   - Seen with this kernel and not caused by it: the eMMC reports a few CRC errors that the driver retunes and
     retries (at 5 s and 123 s after boot, before any suspend). Not checked whether the nightly kernel shows them too.
 
+### What the sleeping watch draws with Wi-Fi on (2026-12-10, night)
+
+Measured with `probes/currlog.c`: an alarm timer (`CLOCK_BOOTTIME_ALARM`) wakes the watch every 15 s and it reads
+the gauge's `current_now`, a 1 s average, so each sample covers the second before the wake. With frequent wakes,
+alarmtimer often holds the system awake 2 s just before currlog's own alarm (it refuses a suspend less than 2 s
+before a pending alarm); currlog marks those samples "hold". `probes/quiet.py` keeps only the samples where the
+watch slept through the whole interval except for currlog's own wake: one suspend, no hold, < 0.5 s awake. Those
+show the current of the sleeping watch alone. Off the cradle, screen off, no Bluetooth link:
+
+| Quiet samples, ~12 min per phase | Mean | n |
+|---|---|---|
+| Wi-Fi associated, FAST power save (four runs) | −13.6 to −13.8 mA | 24–39 each |
+| Wi-Fi associated, MAX power save | −13.5 mA | 8 |
+| Wi-Fi off (`connmanctl disable wifi`) | −5.0 mA | 44 |
+| Wi-Fi on but not associated (`connmanctl disconnect`) | −5.0 mA | 22 |
+| Wi-Fi associated, Bluetooth powered off | −15.5 mA (W/ Bluetooth on: −15.5) | 26 / 27 |
+
+- The gauge never reads below −5.0 mA here: every sample with Wi-Fi off or not associated is exactly −5.0, so that
+  is the gauge's floor; the true figure may be lower.
+- **About 8.5 mA is the chip staying associated**, with the SoC fully asleep. Wi-Fi powered but not associated
+  costs nothing measurable. connman reconnected on its own after 8 minutes, and the current went straight back
+  up. Bluetooth (powered, no link) makes no difference, and neither does FAST vs MAX power save.
+- It is not the SoC: `WMT.cfg` sets no co-clock, so the MT6630 runs on its own crystal and its beacon wakes don't
+  involve the SoC's clock.
+- It is not broadcasts: the PC's wired port on the same router saw 45 multicast/broadcast packets in 60 s.
+- The access point's DTIM period is 2 (read from the driver's BSS record through the `SET_SW_CTRL` debug
+  register: write `0x9f000000` = `0x00070000`; index 0 only — other indexes crashed the watch with a NULL
+  pointer), basic rates 1–11 Mbps. The driver tells the firmware the DTIM period after the first beacon
+  (`nicPmIndicateBssConnected`), and it has the right value.
+- The firmware's power-save counters (`SET_SW_CTRL 0x10020001 1`) come back as garbage on this firmware, and the
+  driver has no DTIM-skip or listen-interval command (`SWCTRL_PS_DTIM_SKIP` is an empty case). What the chip
+  does between beacons is inside the encrypted firmware.
+- Some quiet samples read −50 mA: the chip stayed awake a whole second without waking the SoC.
+
+The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
+all samples was −31.6 mA, against −12 mA for the 2 quiet ones (awake 21 % of the time, currlog's holds included).
+
 ## Feature status
 
 | Feature | Port wiki | Here |
