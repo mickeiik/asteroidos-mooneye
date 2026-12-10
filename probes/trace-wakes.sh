@@ -11,7 +11,9 @@ for e in power:suspend_resume power:wakeup_source_activate power:wakeup_source_d
 cat $T/set_event > /run/trace-events.txt
 echo 1 > $T/tracing_on
 /tmp/bsleep $1     # probes/bsleep.c: wall time, no polling wakes
+echo trace-wakes > /sys/power/wake_lock   # or the watch suspends while the trace is saved
 echo 0 > $T/tracing_on
 cat $T/trace > /run/trace.txt
 echo > $T/set_event
 echo done > /run/trace-done
+echo trace-wakes > /sys/power/wake_unlock
