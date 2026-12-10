@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """ab.py CURRLOG PHASEFILE...: per-condition figures of an off-cradle A/B session.
 
-PHASEFILE lines (from the session scripts): "begin|end <condition> ... boot=S mono_ns=N suspends=N wifi_irq=N
+PHASEFILE lines (from the session scripts): "begin|end <condition> ... boot=S mono_ns=N suspends=N wifi_irq=N (or sdio_irq=N)
 foreign=N ...", one pair per phase. For each phase: wall time, fraction awake (CLOCK_MONOTONIC over CLOCK_BOOTTIME),
 suspends, Wi-Fi interrupts and foreign group action frames per minute, and the currlog samples taken inside it: mean
 of all samples (the watch's average draw, wakes included) and of the quiet ones (asleep the whole interval but for
@@ -13,7 +13,11 @@ import sys
 
 
 def kv(line):
-    return {k: v for k, v in re.findall(r'(\w+)=(\S+)', line)}
+    d = {k: v for k, v in re.findall(r'(\w+)=(\S+)', line)}
+    # Release kernels have no /proc/mwl_stats: count the SDIO host's interrupts (sdio_irq=) instead, no AWDL count.
+    d.setdefault('wifi_irq', d.get('sdio_irq', '0'))
+    d.setdefault('foreign', '0')
+    return d
 
 
 def stats(v):

@@ -619,6 +619,12 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   driven by hand, 100 pings 0.37 s apart: suspend mode off p90 145 ms, max 1.5 s; on, four runs: p90 0.5–8.7 s,
   max 1.4–12 s (one ping of 400 lost). It varies a lot from run to run. mce's screen on/off switched it both ways
   through `mooneye-wifi-screen`.
+- **Build #28 as flashed, off the cradle, screen off, 30 min** (`probes/k28.sh`, 2026-12-10 evening): **−7.56 ±
+  0.35 mA** over all 120 samples, −7.14 ± 0.20 mA over the 63 quiet ones; 4.2 suspends a minute (currlog's own).
+  About 36 h of screen-off standby on a 278 mAh battery, against about 10 h with build #17 when Apple devices are
+  around. Every minute currlog's alarm met another alarm (every 60 s, not identified) and alarmtimer held the
+  watch awake 2 s (31 "hold" samples, awake 4.6 % of the time), so without currlog the draw is a bit lower. Wi-Fi
+  off reads −5 to −6 mA on this gauge (its floor), so Wi-Fi now costs about 2 mA.
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
