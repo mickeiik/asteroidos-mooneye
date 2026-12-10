@@ -624,6 +624,12 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   About 36 h of screen-off standby on a 278 mAh battery, against about 10 h with build #17 when Apple devices are
   around. Every minute currlog's alarm met another alarm and alarmtimer held the watch awake 2 s (31 "hold"
   samples, awake 4.6 % of the time), so without currlog the draw is a bit lower.
+- **With the phone connected over Bluetooth** (Pixel 7a, Gadgetbridge; same kernel, 30 min, 2026-12-10 evening):
+  −12.2 ± 1.2 mA over all samples (−11.6 without the first minute, when the screen was still on), −9.4 ± 0.16 mA
+  over the 88 quiet ones, against −7.1 without a link; awake 6.0 %, 3.8 suspends a minute (currlog's own: the link
+  itself doesn't wake the SoC). So the link costs about 2.3 mA while everything sleeps, plus a few samples of
+  −57 to −113 mA (the watch awake for something from the phone). About 23 h of screen-off standby with the phone
+  connected.
 - **That alarm is the always-on display's minute tick.** At screen timeout mce sends `lpm_ui_mode_ind "enabled"`
   and `display_status_ind "off"`; `asteroid-launcher` (ambient mode) then keeps a `CLOCK_REALTIME_ALARM` timerfd
   that it re-arms for the next minute (seen in `/proc/527/fdinfo`, the only alarm-clock timer besides dsme's
