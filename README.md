@@ -645,6 +645,15 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   −9.4 with build #28; the link held throughout. The #30 run had 32 alarmtimer holds (currlog's alarm meeting the
   minute tick) against 2, so its all-samples figure is if anything high. About 27 h of screen-off standby with
   the phone connected. Flashed 2026-12-10 evening.
+- **Reconnecting after a reboot is up to the phone.** After a watch reboot Gadgetbridge took minutes to come back
+  (once not at all before it was reconnected by hand). The watch advertises at once, connectable, at its public
+  address, every 1.28 s (Linux 4.4 default; seen from the PC). Bluetooth off for 60 s and on again
+  (`probes/advtest.sh`): the phone reconnected after 220 s and 84 s with 1.28 s advertising, 83 s and 83 s with
+  100 ms. The interval makes no difference: Gadgetbridge's default reconnect retries a 5 s direct connection from
+  an Android alarm whose delay doubles up to 64 s (`AutoConnectIntervalReceiver`; `setAndAllowWhileIdle`, which
+  Android may postpone when the phone is idle). Its "reconnect by BLE scan" setting (off by default,
+  `prefs_general_key_auto_reconnect_scan`) instead keeps a low-power scan for the watch's address running while
+  it is away and connects on the first advertisement.
 - **That alarm is the always-on display's minute tick.** At screen timeout mce sends `lpm_ui_mode_ind "enabled"`
   and `display_status_ind "off"`; `asteroid-launcher` (ambient mode) then keeps a `CLOCK_REALTIME_ALARM` timerfd
   that it re-arms for the next minute (seen in `/proc/527/fdinfo`, the only alarm-clock timer besides dsme's
