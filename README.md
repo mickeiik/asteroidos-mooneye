@@ -632,7 +632,7 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   frame; the panel holds it while the SoC's display side is off. A 5-minute wake trace with nothing else running
   (`probes/trace-wakes.sh`): 6 wakes, median 285 ms awake each (RTC alarm, then the whole thaw/resume). From the
   A/B above (about 90 mA more for each 100 % of time awake) that is roughly 0.4 mA of the 7.6. It is the
-  always-on clock itself, so it stays. Wi-Fi
+  always-on clock itself (the dimmed face is visible on the watch while the display reads "off"), so it stays. Wi-Fi
   off reads −5 to −6 mA on this gauge (its floor), so Wi-Fi now costs about 2 mA.
 
 
@@ -646,7 +646,7 @@ all samples was −31.6 mA, against −12 mA for the 2 quiet ones (awake 21 % of
 | Display, touch | good | work |
 | Haptics | good | **works**: `/sys/class/timed_output/vibrator`, felt on 2026-12-07 |
 | Compass | good | **works** with our overlay (sensorfw plugin link fix); needle follows north off the cradle |
-| Always-on display | good | not tried |
+| Always-on display | good | **works**: dimmed face shown while the screen is off, updated each minute (see "What the sleeping watch draws") |
 | Bluetooth | good | factory address; **pairs with Gadgetbridge, shows notifications, stays connected through sleep**; holds with Wi-Fi power save on since `mt6630-ble-fix` (see [Bluetooth connections](#bluetooth-connections)) |
 | USB networking + SSH | good | **works** with our overlay; broken on the plain nightly |
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
