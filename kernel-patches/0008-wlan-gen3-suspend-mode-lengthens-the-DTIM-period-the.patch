@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 16:56:54 +0100
+Subject: [PATCH] wlan gen3: suspend mode lengthens the DTIM period the
+ firmware wakes for
+
+With the screen off the associated chip still woke for every DTIM beacon
+(DTIM 2 here), about 8.5 mA of the sleeping watch's draw. In suspend mode
+the driver now gives the firmware a DTIM period of about 10 beacons (the
+multiple of the AP's nearest to it from below, so the chip still wakes on
+DTIM beacons) and gives the AP's period back when suspend mode ends. The
+period is chosen where the power-save setup is built, so a connection
+made while the screen is off gets it too.
+
+Measured with a debug override: 12.5 -> 7.6 mA asleep, unicast to the
+watch delayed up to 2.5 s (p90) / 5.9 s instead of 8 ms / 1 s.
+---
+ .../mediatek/connectivity/wlan/gen3/nic/nic.c | 20 ++++++++++++++++-
+ .../connectivity/wlan/gen3/os/linux/gl_init.c | 22 +++++++++++++++++++
+ 2 files changed, 41 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+index ab77c270..62c60813 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+@@ -2429,6 +2429,24 @@ WLAN_STATUS nicPmIndicateBssCreated(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssInd
+ * @retval -
+ */
+ /*----------------------------------------------------------------------------*/
++/* With the screen off (the driver's suspend mode) the station wakes for about every SUSPEND_DTIM_BEACONS-th beacon
++ * instead of every DTIM beacon: the firmware is given a longer DTIM period, the multiple of the AP's nearest to it
++ * from below, so the beacons it wakes for are still DTIM beacons (the AP sends group-addressed frames after those).
++ * Frames for the watch wait at the AP until then: with this AP (DTIM 2, beacons every 120 TU) unicast took up to
++ * 2.5 s (p90) to 5.9 s to reach it, against 8 ms to 1 s; group frames sent after the skipped DTIM beacons are
++ * missed. The sleeping watch drew 7.6 mA instead of 12.5. Screen on gives the AP's period back. */
++#define SUSPEND_DTIM_BEACONS	10
++
++static UINT_8 nicPmDtimPeriod(IN P_ADAPTER_T prAdapter, IN P_BSS_INFO_T prBssInfo)
++{
++	UINT_8 ucDtim = prBssInfo->ucDTIMPeriod;
++
++	if (prBssInfo->eNetworkType != NETWORK_TYPE_AIS || !prAdapter->prGlueInfo ||
++	    !prAdapter->prGlueInfo->fgIsInSuspendMode || ucDtim == 0 || ucDtim >= SUSPEND_DTIM_BEACONS)
++		return ucDtim;
++	return (SUSPEND_DTIM_BEACONS / ucDtim) * ucDtim;
++}
++
+ WLAN_STATUS nicPmIndicateBssConnected(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssIndex)
+ {
+ 	P_BSS_INFO_T prBssInfo;
+@@ -2440,7 +2458,7 @@ WLAN_STATUS nicPmIndicateBssConnected(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssI
+ 	prBssInfo = GET_BSS_INFO_BY_INDEX(prAdapter, ucBssIndex);
+ 
+ 	rCmdIndicatePmBssConnected.ucBssIndex = ucBssIndex;
+-	rCmdIndicatePmBssConnected.ucDtimPeriod = prBssInfo->ucDTIMPeriod;
++	rCmdIndicatePmBssConnected.ucDtimPeriod = nicPmDtimPeriod(prAdapter, prBssInfo);
+ 	rCmdIndicatePmBssConnected.u2AssocId = prBssInfo->u2AssocId;
+ 	rCmdIndicatePmBssConnected.u2BeaconInterval = prBssInfo->u2BeaconInterval;
+ 	rCmdIndicatePmBssConnected.u2AtimWindow = prBssInfo->u2ATIMWindow;
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+index cd6099ec..1f64fc96 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+@@ -2487,9 +2487,28 @@ static VOID wlanSetDropOtherBss(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgEnable)
+ 		DBGLOG(INIT, ERROR, "write RX filter control failed.\n");
+ }
+ 
++/* OID handler: re-sends the connected AIS BSS's power-save setup, whose DTIM period follows suspend mode
++ * (nicPmIndicateBssConnected). Not connected yet, or no beacon seen yet: the connection sends it later. */
++static WLAN_STATUS wlanoidUpdateAisPm(IN P_ADAPTER_T prAdapter, IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen,
++				      OUT PUINT_32 pu4SetInfoLen)
++{
++	P_BSS_INFO_T prBssInfo = prAdapter->prAisBssInfo;
++	WLAN_STATUS rStatus;
++
++	*pu4SetInfoLen = 0;
++	if (!prBssInfo || prBssInfo->eConnectionState != PARAM_MEDIA_STATE_CONNECTED || prBssInfo->ucDTIMPeriod == 0)
++		return WLAN_STATUS_SUCCESS;
++	DBGLOG(INIT, INFO, "suspend mode %d: AP DTIM period %u, beacon interval %u\n",
++	       prAdapter->prGlueInfo->fgIsInSuspendMode, prBssInfo->ucDTIMPeriod, prBssInfo->u2BeaconInterval);
++	/* A plain command, not an OID: WLAN_STATUS_PENDING would make kalIoctl wait for a completion that never comes. */
++	rStatus = nicPmIndicateBssConnected(prAdapter, prBssInfo->ucBssIndex);
++	return rStatus == WLAN_STATUS_PENDING ? WLAN_STATUS_SUCCESS : rStatus;
++}
++
+ VOID wlanSetSuspendMode(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgEnable)
+ {
+ 	struct net_device *prDev = NULL;
++	UINT_32 u4Dummy = 0, u4Info = 0;
+ #if CFG_SUPPORT_DROP_MC_PACKET
+ 	UINT_32 u4PacketFilter = 0;
+ 	UINT_32 u4SetInfoLen = 0;
+@@ -2514,6 +2533,9 @@ VOID wlanSetSuspendMode(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgEnable)
+ 		DBGLOG(INIT, ERROR, "set packet filter failed.\n");
+ #endif
+ 	wlanSetDropOtherBss(prGlueInfo, fgEnable);
++	if (kalIoctl(prGlueInfo, wlanoidUpdateAisPm, &u4Dummy, sizeof(u4Dummy), FALSE, FALSE, TRUE, &u4Info) !=
++	    WLAN_STATUS_SUCCESS)
++		DBGLOG(INIT, ERROR, "power-save update failed.\n");
+ 
+ 	kalSetNetAddressFromInterface(prGlueInfo, prDev, fgEnable);
+ }
+-- 
+2.56.1
+

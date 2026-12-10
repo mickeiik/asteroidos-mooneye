@@ -122,10 +122,12 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   and bind-mounted over the original. Patch source: `tools/launcher-ambient-fix/`.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09 (build #17, `tools/build-kernel.sh`): the nightly's kernel
-  source (AsteroidOS patches) plus `kernel-patches/0001`–`0006`, no debug patches, same ramdisk. Its source branch is
-  `mooneye-release` in `src/kernel-mooneye`. Flashed image verified against the partition; after a real reboot
-  Wi-Fi, Bluetooth (factory address) and suspend work. The previous `boot` is in `backup/2026-12-09/`.
+- Kernel: `boot` holds our kernel since 2026-12-09, build #28 since 2026-12-10 (`tools/build-kernel.sh`): the
+  nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0008`, no debug patches, same ramdisk.
+  Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`). Flashed
+  image verified against the partition; after a real reboot Wi-Fi, Bluetooth and suspend mode work. The `boot`
+  partition before #28 (build #17, patches 0001–0006) is in `backup/2026-12-10/`, the one before our kernel in
+  `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
   so something changed it on the watch at some point (not found; it is not redone at boot). systemd refused
   paths through it ("unsafe path transition" from `systemd-tmpfiles`) and `systemd-resolved` failed at every boot
@@ -609,7 +611,14 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   (A second DTIM 10 phase read −7.1 mA but had my own SSH polling in it, 37 Wi-Fi interrupts a minute, so it's
   left out.) All pings were answered. The cost: with the screen off the chip skips DTIM beacons, so it misses
   broadcast and multicast the AP sends after the ones it skips (broadcast ARP for the watch, for one), and frames
-  for the watch wait longer at the AP. Not in a release kernel.
+  for the watch wait longer at the AP.
+- **Kernel patch 0008 does this while the screen is off** (flashed 2026-12-10, build #28): in suspend mode the
+  driver gives the firmware a DTIM period of about 10 beacons (the multiple of the AP's DTIM nearest to 10 from
+  below, here 10) and the AP's own when suspend mode ends; a connection made while the screen is off gets it too,
+  because the period is picked where the power-save setup is built. Checked on #28 on the cradle, `SETSUSPENDMODE`
+  driven by hand, 100 pings 0.37 s apart: suspend mode off p90 145 ms, max 1.5 s; on, four runs: p90 0.5–8.7 s,
+  max 1.4–12 s (one ping of 400 lost). It varies a lot from run to run. mce's screen on/off switched it both ways
+  through `mooneye-wifi-screen`.
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of

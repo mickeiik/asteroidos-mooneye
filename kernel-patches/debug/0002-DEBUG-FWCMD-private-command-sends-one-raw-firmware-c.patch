@@ -1,4 +1,4 @@
-From 977093354b3a9accd898e13d393ed56f3f1874e5 Mon Sep 17 00:00:00 2001
+From 5c23852fdacec1c7c9969ad57b281bd6dfdb75f0 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 15:21:20 +0100
 Subject: [PATCH 2/8] DEBUG: FWCMD private command (sends one raw firmware

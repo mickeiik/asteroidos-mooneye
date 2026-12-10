@@ -2,7 +2,9 @@
 # Wi-Fi "suspend mode" follows the screen, as on Android: screen off makes the
 # MT6630 drop multicast frames and other networks' broadcast frames (kernel
 # patch 0007), so the watch is not woken for them; broadcast frames of its
-# own network (ARP) still arrive. Screen on (or dimmed) brings multicast back
+# own network (ARP) still arrive. It also makes the chip wake for about
+# every 10th beacon only (kernel patch 0008): frames for the watch wait up to
+# a few seconds. Screen on (or dimmed) undoes both and brings multicast back
 # (IPv6 router adverts, mDNS).
 #
 # mce sends com.nokia.mce.signal.display_status_ind "on" / "dimmed" / "off".

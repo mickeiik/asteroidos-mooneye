@@ -1,4 +1,4 @@
-From 742fe7094e1511245d38cff0a067ead339c24777 Mon Sep 17 00:00:00 2001
+From 5ecd485aa25db9524d3922893273c0aea6736ef6 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 17:35:12 +0100
 Subject: [PATCH 3/8] DEBUG: Wi-Fi wake counters in /proc/mwl_stats instead of
@@ -36,7 +36,7 @@ index 00000000..11d2661b
 +extern struct mwl_stats mwl_stats;
 +#endif
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
-index bac2b711..6bcd7e62 100644
+index 53ab92ca..fcd1652f 100644
 --- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
 @@ -815,6 +815,7 @@

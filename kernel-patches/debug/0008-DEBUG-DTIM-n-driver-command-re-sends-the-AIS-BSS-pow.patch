@@ -1,4 +1,4 @@
-From 20dbc9e74db2464eff8c449cb85d2c3d0be95546 Mon Sep 17 00:00:00 2001
+From c6d2c4d296bc5f0de9a09d068879a939d9056dbe Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 07:03:46 +0100
 Subject: [PATCH 8/8] DEBUG: DTIM <n> driver command re-sends the AIS BSS
@@ -10,23 +10,23 @@ Subject: [PATCH 8/8] DEBUG: DTIM <n> driver command re-sends the AIS BSS
  2 files changed, 46 insertions(+)
 
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
-index 6bcd7e62..4c4989dc 100644
+index fcd1652f..930b728a 100644
 --- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
-@@ -2431,6 +2431,9 @@ WLAN_STATUS nicPmIndicateBssCreated(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssInd
- * @retval -
- */
- /*----------------------------------------------------------------------------*/
+@@ -2449,6 +2449,9 @@ static UINT_8 nicPmDtimPeriod(IN P_ADAPTER_T prAdapter, IN P_BSS_INFO_T prBssInf
+ 	return (SUSPEND_DTIM_BEACONS / ucDtim) * ucDtim;
+ }
+ 
 +/* DEBUG (mooneye): DTIM period told to the firmware for the AIS BSS instead of the AP's (0: the AP's). */
 +UINT_8 mwlDtimOverride;
 +
  WLAN_STATUS nicPmIndicateBssConnected(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssIndex)
  {
  	P_BSS_INFO_T prBssInfo;
-@@ -2443,6 +2446,8 @@ WLAN_STATUS nicPmIndicateBssConnected(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssI
+@@ -2461,6 +2464,8 @@ WLAN_STATUS nicPmIndicateBssConnected(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssI
  
  	rCmdIndicatePmBssConnected.ucBssIndex = ucBssIndex;
- 	rCmdIndicatePmBssConnected.ucDtimPeriod = prBssInfo->ucDTIMPeriod;
+ 	rCmdIndicatePmBssConnected.ucDtimPeriod = nicPmDtimPeriod(prAdapter, prBssInfo);
 +	if (mwlDtimOverride && prBssInfo == prAdapter->prAisBssInfo)
 +		rCmdIndicatePmBssConnected.ucDtimPeriod = mwlDtimOverride;
  	rCmdIndicatePmBssConnected.u2AssocId = prBssInfo->u2AssocId;
