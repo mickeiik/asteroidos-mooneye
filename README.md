@@ -622,8 +622,17 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
 - **Build #28 as flashed, off the cradle, screen off, 30 min** (`probes/k28.sh`, 2026-12-10 evening): **−7.56 ±
   0.35 mA** over all 120 samples, −7.14 ± 0.20 mA over the 63 quiet ones; 4.2 suspends a minute (currlog's own).
   About 36 h of screen-off standby on a 278 mAh battery, against about 10 h with build #17 when Apple devices are
-  around. Every minute currlog's alarm met another alarm (every 60 s, not identified) and alarmtimer held the
-  watch awake 2 s (31 "hold" samples, awake 4.6 % of the time), so without currlog the draw is a bit lower. Wi-Fi
+  around. Every minute currlog's alarm met another alarm and alarmtimer held the watch awake 2 s (31 "hold"
+  samples, awake 4.6 % of the time), so without currlog the draw is a bit lower.
+- **That alarm is the always-on display's minute tick.** At screen timeout mce sends `lpm_ui_mode_ind "enabled"`
+  and `display_status_ind "off"`; `asteroid-launcher` (ambient mode) then keeps a `CLOCK_REALTIME_ALARM` timerfd
+  that it re-arms for the next minute (seen in `/proc/527/fdinfo`, the only alarm-clock timer besides dsme's
+  one-shot; the binary's own message: `ambient: timerfd_create(CLOCK_REALTIME_ALARM)`). Each tick, the launcher
+  redraws the face and the display path powers up for ~140 ms (`disp_path_power_on` … `power_off`) to send the
+  frame; the panel holds it while the SoC's display side is off. A 5-minute wake trace with nothing else running
+  (`probes/trace-wakes.sh`): 6 wakes, median 285 ms awake each (RTC alarm, then the whole thaw/resume). From the
+  A/B above (about 90 mA more for each 100 % of time awake) that is roughly 0.4 mA of the 7.6. It is the
+  always-on clock itself, so it stays. Wi-Fi
   off reads −5 to −6 mA on this gauge (its floor), so Wi-Fi now costs about 2 mA.
 
 
