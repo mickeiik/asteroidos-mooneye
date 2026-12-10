@@ -1,0 +1,47 @@
+From c087571f1af33fea468f303b12a9bd1e74a76a12 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 05:13:09 +0100
+Subject: [PATCH 7/8] DEBUG: mwl_stats keeps the hardware RX descriptor of the
+ last foreign group action frames
+
+---
+ .../misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c    | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+index 7b7aad83..7ea0dd7c 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_rx.c
+@@ -1063,7 +1063,7 @@ static const struct file_operations mwl_drop_bc_fops = {
+ };
+ 
+ #define MWL_LAST 16
+-static struct { unsigned long jiffies; UINT_8 hdr[18]; UINT_8 body[8]; } mwl_last[MWL_LAST];
++static struct { unsigned long jiffies; UINT_8 hdr[18]; UINT_8 body[8]; UINT_8 desc[16]; } mwl_last[MWL_LAST];
+ 
+ static int mwl_stats_show(struct seq_file *m, void *v)
+ {
+@@ -1083,8 +1083,9 @@ static int mwl_stats_show(struct seq_file *m, void *v)
+ 	seq_printf(m, "action_group_foreign_bss_broadcast %lu\n", mwl_stats.act_grp_foreign_bc);
+ 	for (i = 0; i < MWL_LAST; i++)
+ 		if (mwl_last[i].jiffies)
+-			seq_printf(m, "last_foreign %lu a1=%pM a2=%pM a3=%pM body=%*phN\n", mwl_last[i].jiffies,
+-				   mwl_last[i].hdr, mwl_last[i].hdr + 6, mwl_last[i].hdr + 12, 8, mwl_last[i].body);
++			seq_printf(m, "last_foreign %lu a1=%pM a2=%pM a3=%pM body=%*phN desc=%*phN\n", mwl_last[i].jiffies,
++				   mwl_last[i].hdr, mwl_last[i].hdr + 6, mwl_last[i].hdr + 12, 8, mwl_last[i].body,
++				   16, mwl_last[i].desc);
+ 	for (i = 0; i < 4; i++)
+ 		seq_printf(m, "to_linux_unicast_%s %lu\nto_linux_group_%s %lu\n", ind[i], mwl_stats.ind[0][i], ind[i],
+ 			   mwl_stats.ind[1][i]);
+@@ -3651,6 +3652,8 @@ VOID nicRxProcessMgmtPacket(IN P_ADAPTER_T prAdapter, IN OUT P_SW_RFB_T prSwRfb)
+ 			memcpy(mwl_last[k].hdr, h + 4, 18);
+ 			memset(mwl_last[k].body, 0, sizeof(mwl_last[k].body));
+ 			memcpy(mwl_last[k].body, h + 24, min_t(int, prSwRfb->u2PacketLen - 24, sizeof(mwl_last[k].body)));
++			if (prSwRfb->prRxStatus)
++				memcpy(mwl_last[k].desc, prSwRfb->prRxStatus, sizeof(mwl_last[k].desc));
+ 		}
+ 	}
+ 
+-- 
+2.56.1
+

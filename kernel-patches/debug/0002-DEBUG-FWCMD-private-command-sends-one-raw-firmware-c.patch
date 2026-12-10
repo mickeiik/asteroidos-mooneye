@@ -1,7 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 977093354b3a9accd898e13d393ed56f3f1874e5 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 15:21:20 +0100
-Subject: [PATCH] DEBUG: FWCMD private command (sends one raw firmware command)
+Subject: [PATCH 2/8] DEBUG: FWCMD private command (sends one raw firmware
+ command)
 
 ---
  .../wlan/gen3/os/linux/gl_wext_priv.c         | 39 +++++++++++++++++++
@@ -64,3 +65,6 @@ index 1b204c73..d227e62e 100644
  		} else if (strncasecmp(pcCommand, CMD_SET_DBG_LEVEL, strlen(CMD_SET_DBG_LEVEL)) == 0) {
  			i4BytesWritten = priv_driver_set_dbg_level(prNetDev, pcCommand, i4TotalLen);
  		} else if (strncasecmp(pcCommand, CMD_GET_DBG_LEVEL, strlen(CMD_GET_DBG_LEVEL)) == 0) {
+-- 
+2.56.1
+

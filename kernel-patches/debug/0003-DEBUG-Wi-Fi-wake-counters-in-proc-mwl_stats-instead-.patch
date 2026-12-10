@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 742fe7094e1511245d38cff0a067ead339c24777 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 17:35:12 +0100
-Subject: [PATCH] DEBUG: Wi-Fi wake counters in /proc/mwl_stats instead of
+Subject: [PATCH 3/8] DEBUG: Wi-Fi wake counters in /proc/mwl_stats instead of
  per-frame log lines
 
 ---
@@ -163,7 +163,7 @@ index 7642e7e7..4512ffd9 100644
  				case RX_PKT_TYPE_RX_DATA:
  #if CFG_SUPPORT_SNIFFER
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
-index faec8181..abfd2f2c 100644
+index 416cc0b4..891b331a 100644
 --- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
 @@ -837,6 +837,7 @@
@@ -186,9 +186,9 @@ index faec8181..abfd2f2c 100644
  #if DBG && 0
  	do {
  		PUINT_8 pu4Head = (PUINT_8) &prSkb->cb[0];
-@@ -2887,9 +2893,7 @@ int hif_thread(void *data)
- 		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rHifThreadWakeLock))
- 			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
+@@ -2889,9 +2895,7 @@ int hif_thread(void *data)
+ 		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock))
+ 			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock);
  
 -		pr_info("mwl: hif flags=%lx fwown=%d sleepy=%d\n", prGlueInfo->ulFlag,
 -			prGlueInfo->prAdapter->fgIsFwOwn, prGlueInfo->prAdapter->fgWiFiInSleepyState);
@@ -218,3 +218,6 @@ index 58e59f67..da5148e1 100644
  	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rIntrWakeLock);
  
  	set_bit(GLUE_FLAG_INT_BIT, &prGlueInfo->ulFlag);
+-- 
+2.56.1
+

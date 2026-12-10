@@ -162,7 +162,8 @@ the cradle, link never closed, pings answered throughout.
 Second problem: the watch keeps waking. It suspends and resumes up to once a second, woken by the Wi-Fi chip's SDIO
 interrupt (`CPU WAKE UP BY: EINT :0x2000`, then `ksdioirqd` on `msdc1`). Quiet network, no pings from us:
 113 suspend cycles in 2 minutes. Android avoids most of this with the driver's suspend mode (`wlanSetSuspendMode`:
-the firmware drops broadcast/multicast and answers ARP itself), which its wpa_supplicant turns on at screen off with
+the packet filter stops passing multicast; kernel patch 0007 adds other networks' broadcast frames, see
+[below](#other-networks-broadcast-frames-dropped-in-the-chip-2026-12-10)), which its wpa_supplicant turns on at screen off with
 the private command `SETSUSPENDMODE 1` (the driver's own early-suspend hook is compiled out). `mtk-wifi-cmd` sends it
 (`SIOCDEVPRIVATE+1`), and `mooneye-wifi-screen` follows mce's `display_status_ind` signal: off → 1, on/dimmed → 0.
 With it: 69 cycles in 2 minutes, with stretches of ~20 s asleep. What still wakes it is not known yet.
@@ -481,7 +482,8 @@ full suspend/resume of the SoC (autosleep re-suspends at once, so bursts give cy
   `CMD_ID_DUMP_MEM` gets no answer from this firmware (OID timeout). `CMD_ID_ACCESS_REG` reads chip registers
   (`probes/fwscan.c`, about 1 ms each) but not firmware RAM, and neither the watch's MAC address nor the BSSID is in
   0x60000000–0x60400000 or 0x81000000–0x81080000, so the MAC receive-filter block (where a "drop other BSS" bit
-  would be) isn't located.
+  would be) isn't located. (Found later at 0x60140000, see
+  [Other networks' broadcast frames](#other-networks-broadcast-frames-dropped-in-the-chip-2026-12-10).)
 - **So the cost of each wake was cut instead** (kernel patches 0002–0004, flashed since 2026-12-09):
   - The battery driver ran its whole update (about 20 ms of PMIC ADC reads) and sent 3 `power_supply` uevents (udev,
     mce, D-Bus) on **every** resume: `battery_meter_resume` set `bat_spm_timeout` unconditionally. Now only after a
@@ -518,6 +520,36 @@ full suspend/resume of the SoC (autosleep re-suspends at once, so bursts give cy
     sample's cycles (fewer AWDL frames), and thaw-to-next-suspend took 22.3 ms vs 18.7 ms. Not looked at yet.
   - Seen with this kernel and not caused by it: the eMMC reports a few CRC errors that the driver retunes and
     retries (at 5 s and 123 s after boot, before any suspend). Not checked whether the nightly kernel shows them too.
+
+### Other networks' broadcast frames dropped in the chip (2026-12-10)
+
+Kernel patch 0007: while suspend mode is on (screen off), the Wi-Fi MAC drops group-addressed frames of other
+networks, so the AWDL frames above no longer reach the SoC.
+
+- **The firmware's pattern filter doesn't do it.** `CMD_ID_SET_RAW_PATTERN` (0x22) and `CMD_ID_CONFIG_PATTERN_FUNC`
+  (0x23) return status 0 but change nothing, for broadcast or multicast, in any mode. The hardware RX descriptor of
+  the frames that got through (debug 0007) shows the pattern filter checked them in blacklist mode with no match.
+- **The MAC's RX filter control register is at 0x60140000**, read and written through the firmware
+  (`CMD_ID_ACCESS_REG`, debug `FWREAD`/`FWWRITE`). Its bits follow the MT7603 MAC (mt76's `MT_WF_RFCR`): it reads
+  0x000cef9b with the screen on and 0x000cefbb with it off (bit 5, drop multicast, follows the packet filter).
+  Bit 17, drop group-addressed frames of other BSSs, is clear: the firmware never sets it and has no command for it.
+- **0007 sets bit 17 when suspend mode starts and clears it when it ends** (read-modify-write in
+  `wlanSetSuspendMode`). The firmware changes its own bits of this register by read-modify-write too: bit 17 stayed
+  set across packet-filter changes, scans and a disconnect/reconnect, and scans still found the other networks.
+- **Test, on the cradle, screen off, 2 h** (debug kernel; the watch doesn't suspend on the cradle, so this counts
+  frames reaching the driver, not wakes): 10-minute phases, bit 17 alternately clear and set, six of each.
+
+  | 10 min each | Foreign group action frames | Wi-Fi interrupts | Unicast IPv4 frames |
+  |---|---|---|---|
+  | bit 17 clear | 0, 30, 30, 39, 34, 62 | 540, 377, 364, 360, 355, 404 | 57–70 |
+  | bit 17 set | 0 in all six | 296–324 | 57–58 |
+
+  The first phase had no AWDL device active nearby. Meanwhile the PC pinged the watch and sent it a broadcast ARP
+  every 10 s: 693 of 693 pings answered; 6 broadcast ARPs lost, 4 in "set" phases and 2 in "clear" ones (about one
+  in a hundred, as before this change).
+- **Not measured yet:** the effect on current and wakes off the cradle.
+- Known gap in `mooneye-wifi-screen`: if Wi-Fi restarts while the screen is off, suspend mode (and so bit 17)
+  isn't applied again until the screen next turns off.
 
 ### What the sleeping watch draws with Wi-Fi on (2026-12-10, night)
 

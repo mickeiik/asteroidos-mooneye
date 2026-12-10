@@ -1,0 +1,69 @@
+From 73e73dd9fb3ce3c323544c74f9f6169caa8a8d60 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 06:18:39 +0100
+Subject: [PATCH] wlan gen3: suspend mode drops other networks' broadcast
+ frames in the MAC
+
+With the screen off the watch was still woken by broadcast action frames
+of nearby networks (Apple AWDL, about one a second while such a device is
+active), which the driver then throws away. The firmware leaves the MAC
+RX filter's drop-other-BSS bit (RFCR bit 17, MT7603 layout) clear and has
+no command for it, so suspend mode sets it through the firmware register
+access and clears it again when suspend mode ends.
+---
+ .../connectivity/wlan/gen3/os/linux/gl_init.c | 32 +++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+index dd4022ae..cd6099ec 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_init.c
+@@ -2456,6 +2456,37 @@ static VOID wlanNetDestroy(struct wireless_dev *prWdev)
+ 	return;
+ }				/* end of wlanNetDestroy() */
+ 
++/* RX filter control register of the Wi-Fi MAC, read and written through the firmware (CMD_ID_ACCESS_REG). It has
++ * the bit layout of the MT7603 MAC (mt76: MT_WF_RFCR): bit 5 is the multicast drop the packet filter above sets,
++ * bit 17 drops group-addressed frames of other BSSs. The firmware leaves bit 17 clear, so broadcast action frames
++ * of nearby networks (Apple AWDL, about one a second while such a device is active) each wake the host only to be
++ * thrown away. The firmware changes its own bits of this register by read-modify-write: bit 17 stays set across
++ * packet filter changes, scans and reconnects, and scans still find other networks with it set. */
++#define WLAN_MAC_RFCR			0x60140000
++#define WLAN_MAC_RFCR_DROP_OTHER_BSS	BIT(17)
++
++static VOID wlanSetDropOtherBss(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgEnable)
++{
++	PARAM_CUSTOM_MCR_RW_STRUC_T rMcr;
++	UINT_32 u4Info = 0;
++	UINT_32 u4New;
++
++	rMcr.u4McrOffset = WLAN_MAC_RFCR;
++	rMcr.u4McrData = 0;
++	if (kalIoctl(prGlueInfo, wlanoidQueryMcrRead, &rMcr, sizeof(rMcr), TRUE, TRUE, TRUE, &u4Info) !=
++	    WLAN_STATUS_SUCCESS || rMcr.u4McrData == 0) {
++		DBGLOG(INIT, ERROR, "read RX filter control failed (0x%08x).\n", rMcr.u4McrData);
++		return;
++	}
++	u4New = fgEnable ? rMcr.u4McrData | WLAN_MAC_RFCR_DROP_OTHER_BSS : rMcr.u4McrData & ~WLAN_MAC_RFCR_DROP_OTHER_BSS;
++	if (u4New == rMcr.u4McrData)
++		return;
++	rMcr.u4McrData = u4New;
++	if (kalIoctl(prGlueInfo, wlanoidSetMcrWrite, &rMcr, sizeof(rMcr), FALSE, FALSE, TRUE, &u4Info) !=
++	    WLAN_STATUS_SUCCESS)
++		DBGLOG(INIT, ERROR, "write RX filter control failed.\n");
++}
++
+ VOID wlanSetSuspendMode(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgEnable)
+ {
+ 	struct net_device *prDev = NULL;
+@@ -2482,6 +2513,7 @@ VOID wlanSetSuspendMode(P_GLUE_INFO_T prGlueInfo, BOOLEAN fgEnable)
+ 		sizeof(u4PacketFilter), FALSE, FALSE, TRUE, &u4SetInfoLen) != WLAN_STATUS_SUCCESS)
+ 		DBGLOG(INIT, ERROR, "set packet filter failed.\n");
+ #endif
++	wlanSetDropOtherBss(prGlueInfo, fgEnable);
+ 
+ 	kalSetNetAddressFromInterface(prGlueInfo, prDev, fgEnable);
+ }
+-- 
+2.56.1
+

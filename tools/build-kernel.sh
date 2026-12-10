@@ -6,7 +6,7 @@
 #   src/kernel-mooneye   git clone of https://android.googlesource.com/kernel/mediatek at
 #                        faeb8c03bca6 (android-mediatek-mooneye-4.4-oreo-wear-dr), with the AsteroidOS
 #                        patches applied (src/asteroid-kernel/0*.patch, from meta-smartwatch) and ours
-#                        (kernel-patches/*.patch) on top, on branch mooneye-release (debug patches: mooneye-power).
+#                        (kernel-patches/*.patch) on top, on branch mooneye-release (debug patches: mooneye-debug).
 #   src/asteroid-kernel  defconfig from meta-smartwatch meta-mooneye/recipes-kernel/linux/linux-mooneye/
 #   src/toolchain        ARM GNU toolchain 8.3-2019.03 arm-linux-gnueabihf (AsteroidOS: "gcc >= 9
 #                        doesn't boot").

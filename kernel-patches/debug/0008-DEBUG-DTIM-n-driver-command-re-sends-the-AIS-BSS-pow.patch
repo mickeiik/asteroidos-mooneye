@@ -1,0 +1,92 @@
+From a8123b83819eff75d100b439d8f4598bf41eeff3 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 07:03:46 +0100
+Subject: [PATCH 8/8] DEBUG: DTIM <n> driver command re-sends the AIS BSS
+ power-save setup with another DTIM period
+
+---
+ .../mediatek/connectivity/wlan/gen3/nic/nic.c |  5 +++
+ .../wlan/gen3/os/linux/gl_wext_priv.c         | 37 +++++++++++++++++++
+ 2 files changed, 42 insertions(+)
+
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+index 6bcd7e62..4c4989dc 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
+@@ -2431,6 +2431,9 @@ WLAN_STATUS nicPmIndicateBssCreated(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssInd
+ * @retval -
+ */
+ /*----------------------------------------------------------------------------*/
++/* DEBUG (mooneye): DTIM period told to the firmware for the AIS BSS instead of the AP's (0: the AP's). */
++UINT_8 mwlDtimOverride;
++
+ WLAN_STATUS nicPmIndicateBssConnected(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssIndex)
+ {
+ 	P_BSS_INFO_T prBssInfo;
+@@ -2443,6 +2446,8 @@ WLAN_STATUS nicPmIndicateBssConnected(IN P_ADAPTER_T prAdapter, IN UINT_8 ucBssI
+ 
+ 	rCmdIndicatePmBssConnected.ucBssIndex = ucBssIndex;
+ 	rCmdIndicatePmBssConnected.ucDtimPeriod = prBssInfo->ucDTIMPeriod;
++	if (mwlDtimOverride && prBssInfo == prAdapter->prAisBssInfo)
++		rCmdIndicatePmBssConnected.ucDtimPeriod = mwlDtimOverride;
+ 	rCmdIndicatePmBssConnected.u2AssocId = prBssInfo->u2AssocId;
+ 	rCmdIndicatePmBssConnected.u2BeaconInterval = prBssInfo->u2BeaconInterval;
+ 	rCmdIndicatePmBssConnected.u2AtimWindow = prBssInfo->u2ATIMWindow;
+diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
+index c0018c4f..01341902 100644
+--- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
++++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
+@@ -3221,6 +3221,41 @@ static int priv_driver_fw_mem(IN struct net_device *prNetDev, IN char *pcCommand
+ 	return -EINVAL;
+ }
+ 
++/* DEBUG (mooneye): "DTIM <n>" re-sends the AIS BSS's power-save setup (CMD_ID_INDICATE_PM_BSS_CONNECTED) to the
++ * firmware with DTIM period n instead of the AP's (0: the AP's again). */
++extern UINT_8 mwlDtimOverride;
++
++static WLAN_STATUS mwlOidDtim(IN P_ADAPTER_T prAdapter, IN PVOID pvSetBuffer, IN UINT_32 u4SetBufferLen,
++			      OUT PUINT_32 pu4SetInfoLen)
++{
++	P_BSS_INFO_T prBssInfo = prAdapter->prAisBssInfo;
++
++	*pu4SetInfoLen = u4SetBufferLen;
++	if (!prBssInfo || prBssInfo->eConnectionState != PARAM_MEDIA_STATE_CONNECTED)
++		return WLAN_STATUS_ADAPTER_NOT_READY;
++	pr_info("mwl: dtim ap=%u override=%u aid=%u bcn=%u\n", prBssInfo->ucDTIMPeriod, mwlDtimOverride,
++		prBssInfo->u2AssocId, prBssInfo->u2BeaconInterval);
++	return nicPmIndicateBssConnected(prAdapter, prBssInfo->ucBssIndex);
++}
++
++static int priv_driver_dtim(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
++{
++	P_GLUE_INFO_T prGlueInfo = *((P_GLUE_INFO_T *) netdev_priv(prNetDev));
++	INT_32 i4Argc = 0;
++	PCHAR apcArgv[WLAN_CFG_ARGV_MAX];
++	UINT_32 u4N = 0, u4Info = 0;
++	UINT_8 dummy[4];
++	WLAN_STATUS rStatus;
++
++	wlanCfgParseArgument(pcCommand, &i4Argc, apcArgv);
++	if (i4Argc < 2 || kalkStrtou32(apcArgv[1], 0, &u4N) || u4N > 255)
++		return -EINVAL;
++	mwlDtimOverride = (UINT_8) u4N;
++	rStatus = kalIoctl(prGlueInfo, mwlOidDtim, dummy, sizeof(dummy), FALSE, FALSE, TRUE, &u4Info);
++	pr_info("mwl: dtim set %u status=0x%08x\n", u4N, rStatus);
++	return snprintf(pcCommand, i4TotalLen, "status=0x%08x", rStatus);
++}
++
+ int priv_driver_set_suspend_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
+ {
+ 	P_GLUE_INFO_T prGlueInfo = NULL;
+@@ -3473,6 +3508,8 @@ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN I
+ 			i4BytesWritten = priv_driver_set_chip_config(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, CMD_GET_CHIP, strlen(CMD_GET_CHIP)) == 0) {
+ 			i4BytesWritten = priv_driver_get_chip_config(prNetDev, pcCommand, i4TotalLen);
++		} else if (strncasecmp(pcCommand, "DTIM", 4) == 0) {
++			i4BytesWritten = priv_driver_dtim(prNetDev, pcCommand, i4TotalLen);
+ 		} else if (strncasecmp(pcCommand, "FWREAD", 6) == 0 || strncasecmp(pcCommand, "FWWRITE", 7) == 0 ||
+ 			   strncasecmp(pcCommand, "FWDUMP", 6) == 0) {
+ 			i4BytesWritten = priv_driver_fw_mem(prNetDev, pcCommand, i4TotalLen);
+-- 
+2.56.1
+

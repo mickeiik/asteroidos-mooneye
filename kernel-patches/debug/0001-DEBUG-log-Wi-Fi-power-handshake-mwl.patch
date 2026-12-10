@@ -1,7 +1,7 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 380dbf70c5eea5963642632d6e2ad8ace4193207 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 14:17:21 +0100
-Subject: [PATCH] DEBUG: log Wi-Fi power handshake (mwl:)
+Subject: [PATCH 1/8] DEBUG: log Wi-Fi power handshake (mwl:)
 
 ---
  drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c     | 2 +-
@@ -25,7 +25,7 @@ index ab77c270..bac2b711 100644
  		if (u4IntStatus & ~(WHIER_DEFAULT | WHIER_FW_OWN_BACK_INT_EN)) {
  			DBGLOG(INTR, WARN, "Un-handled HISR %#lx, HISR = %#lx (HIER:0x%lx)\n",
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c
-index 93a86dda..82f8eb2a 100644
+index 366640a7..2dc670cb 100644
 --- a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic_pwr_mgt.c
 @@ -297,7 +297,7 @@ VOID nicpmSetFWOwn(IN P_ADAPTER_T prAdapter, IN BOOLEAN fgEnableGlobalInt)
@@ -78,12 +78,12 @@ index b5668cbb..7642e7e7 100644
  				case RX_PKT_TYPE_RX_DATA:
  #if CFG_SUPPORT_SNIFFER
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
-index 99acffbf..faec8181 100644
+index 79f0d88a..416cc0b4 100644
 --- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_kal.c
-@@ -2887,6 +2887,8 @@ int hif_thread(void *data)
- 		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &rHifThreadWakeLock))
- 			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &rHifThreadWakeLock);
+@@ -2889,6 +2889,8 @@ int hif_thread(void *data)
+ 		if (!KAL_WAKE_LOCK_ACTIVE(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock))
+ 			KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rHifThreadWakeLock);
  
 +		pr_info("mwl: hif flags=%lx fwown=%d sleepy=%d\n", prGlueInfo->ulFlag,
 +			prGlueInfo->prAdapter->fgIsFwOwn, prGlueInfo->prAdapter->fgWiFiInSleepyState);
@@ -102,3 +102,6 @@ index 1be1a61e..58e59f67 100644
  	KAL_WAKE_LOCK(prGlueInfo->prAdapter, &prGlueInfo->rIntrWakeLock);
  
  	set_bit(GLUE_FLAG_INT_BIT, &prGlueInfo->ulFlag);
+-- 
+2.56.1
+

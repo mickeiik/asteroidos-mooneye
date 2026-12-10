@@ -1,8 +1,8 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From dee44a10d21fb9775f4529fe7af33c779372b8ae Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:18:35 +0100
-Subject: [PATCH] DEBUG: FWREAD/FWWRITE/FWDUMP private commands; driver command
- output copied back to the caller
+Subject: [PATCH 5/8] DEBUG: FWREAD/FWWRITE/FWDUMP private commands; driver
+ command output copied back to the caller
 
 ---
  .../wlan/gen3/os/linux/gl_wext_priv.c         | 50 +++++++++++++++++++
@@ -83,3 +83,6 @@ index d227e62e..c0018c4f 100644
  	if (i4BytesWritten < 0) {
  		DBGLOG(REQ, INFO, "%s: command %s Written is %d\n", __func__, pcCommand, i4BytesWritten);
  		if (i4TotalLen >= 3) {
+-- 
+2.56.1
+
