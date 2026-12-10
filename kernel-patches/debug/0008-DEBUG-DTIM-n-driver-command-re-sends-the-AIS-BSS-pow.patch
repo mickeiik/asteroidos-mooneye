@@ -1,4 +1,4 @@
-From a8123b83819eff75d100b439d8f4598bf41eeff3 Mon Sep 17 00:00:00 2001
+From 20dbc9e74db2464eff8c449cb85d2c3d0be95546 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 07:03:46 +0100
 Subject: [PATCH 8/8] DEBUG: DTIM <n> driver command re-sends the AIS BSS
@@ -6,8 +6,8 @@ Subject: [PATCH 8/8] DEBUG: DTIM <n> driver command re-sends the AIS BSS
 
 ---
  .../mediatek/connectivity/wlan/gen3/nic/nic.c |  5 +++
- .../wlan/gen3/os/linux/gl_wext_priv.c         | 37 +++++++++++++++++++
- 2 files changed, 42 insertions(+)
+ .../wlan/gen3/os/linux/gl_wext_priv.c         | 41 +++++++++++++++++++
+ 2 files changed, 46 insertions(+)
 
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c b/drivers/misc/mediatek/connectivity/wlan/gen3/nic/nic.c
 index 6bcd7e62..4c4989dc 100644
@@ -33,10 +33,10 @@ index 6bcd7e62..4c4989dc 100644
  	rCmdIndicatePmBssConnected.u2BeaconInterval = prBssInfo->u2BeaconInterval;
  	rCmdIndicatePmBssConnected.u2AtimWindow = prBssInfo->u2ATIMWindow;
 diff --git a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
-index c0018c4f..01341902 100644
+index c0018c4f..31b3bb95 100644
 --- a/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
 +++ b/drivers/misc/mediatek/connectivity/wlan/gen3/os/linux/gl_wext_priv.c
-@@ -3221,6 +3221,41 @@ static int priv_driver_fw_mem(IN struct net_device *prNetDev, IN char *pcCommand
+@@ -3221,6 +3221,45 @@ static int priv_driver_fw_mem(IN struct net_device *prNetDev, IN char *pcCommand
  	return -EINVAL;
  }
  
@@ -48,13 +48,17 @@ index c0018c4f..01341902 100644
 +			      OUT PUINT_32 pu4SetInfoLen)
 +{
 +	P_BSS_INFO_T prBssInfo = prAdapter->prAisBssInfo;
++	WLAN_STATUS rStatus;
 +
 +	*pu4SetInfoLen = u4SetBufferLen;
 +	if (!prBssInfo || prBssInfo->eConnectionState != PARAM_MEDIA_STATE_CONNECTED)
 +		return WLAN_STATUS_ADAPTER_NOT_READY;
 +	pr_info("mwl: dtim ap=%u override=%u aid=%u bcn=%u\n", prBssInfo->ucDTIMPeriod, mwlDtimOverride,
 +		prBssInfo->u2AssocId, prBssInfo->u2BeaconInterval);
-+	return nicPmIndicateBssConnected(prAdapter, prBssInfo->ucBssIndex);
++	/* A plain command, not an OID: the firmware sends no answer that would complete this ioctl, and kalIoctl
++	 * waits for one on WLAN_STATUS_PENDING (forever: the OID timeout only completes commands sent as OIDs). */
++	rStatus = nicPmIndicateBssConnected(prAdapter, prBssInfo->ucBssIndex);
++	return rStatus == WLAN_STATUS_PENDING ? WLAN_STATUS_SUCCESS : rStatus;
 +}
 +
 +static int priv_driver_dtim(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
@@ -78,7 +82,7 @@ index c0018c4f..01341902 100644
  int priv_driver_set_suspend_mode(IN struct net_device *prNetDev, IN char *pcCommand, IN int i4TotalLen)
  {
  	P_GLUE_INFO_T prGlueInfo = NULL;
-@@ -3473,6 +3508,8 @@ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN I
+@@ -3473,6 +3512,8 @@ INT_32 priv_driver_cmds(IN struct net_device *prNetDev, IN PCHAR pcCommand, IN I
  			i4BytesWritten = priv_driver_set_chip_config(prNetDev, pcCommand, i4TotalLen);
  		} else if (strncasecmp(pcCommand, CMD_GET_CHIP, strlen(CMD_GET_CHIP)) == 0) {
  			i4BytesWritten = priv_driver_get_chip_config(prNetDev, pcCommand, i4TotalLen);
