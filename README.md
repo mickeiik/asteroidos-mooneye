@@ -680,6 +680,10 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
     address running and connects on the first advertisement. It is read only when Gadgetbridge's service starts
     (quit and reopen the app), and it applies to a device that drops its link, not to one already "Not connected"
     when the app starts (connect that one once by hand).
+    With the phone's Bluetooth off, nothing reconnects (2026-12-11: watch advertising, no attempt from the phone in
+    a 60 s HCI trace). Gadgetbridge's setting "reconnect … to devices when Bluetooth is turned on" connects it again
+    when Bluetooth comes back on: 2026-12-11, the link was up within a minute, and again after turning Bluetooth off
+    and on.
   - With scanning on, the phone connected 13 ms after the watch started advertising (first trial), then waited 30 s
     (HCI trace: 5, 36, 36, 0, 38, 38, 37, 2 s). The kernel registered SMP (LE pairing and encryption) only when
     the whole power-on HCI request had completed, after the advertising it enables. On a link that comes up in
