@@ -690,6 +690,27 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   A/B above (about 90 mA more for each 100 % of time awake) that is roughly 0.4 mA of the 7.6. It is the
   always-on clock itself (the dimmed face is visible on the watch while the display reads "off"), so it stays. Wi-Fi
   off reads −5 to −6 mA on this gauge (its floor), so Wi-Fi now costs about 2 mA.
+- **The always-on panel itself costs about 3 mA** (`probes/aod-ab.sh`, build #31, off the cradle, screen off,
+  Wi-Fi on, phone connected, 2026-12-11 00:11–01:05; 8-minute phases, two rounds). Quiet samples:
+
+  | | Round 1 | Round 2 | Pooled |
+  |---|---|---|---|
+  | Always-on face, panel brightness 70 | −9.08 ± 0.30 mA | −8.83 ± 0.28 mA | −8.96 ± 0.20 mA |
+  | Always-on face, panel brightness 20 | −9.12 ± 0.50 mA | −8.15 ± 0.26 mA | −8.62 ± 0.28 mA |
+  | Display off (mce low-power mode disabled) | −6.54 ± 0.43 mA | −5.29 ± 0.60 mA | −5.98 ± 0.37 mA |
+
+  The panel is a Raydium RM67160 AMOLED in DSI command mode (`lcm=1-rm67160_dsi_cmd`). In always-on mode
+  (`MTKFB_SET_DISPLAY_POWER_MODE` 3) the display driver already puts it in its idle mode (`0x39`; "LCM enter idle
+  mode" in dmesg) and powers the SoC's display path down between the minute updates. The face keeps whatever
+  brightness (`0x51`) the screen had when it blanked: 70 after the screen timeout, the full screen level after a
+  power-key blank (the driver drops brightness writes while the face is up: "set backlight level but FB has been
+  suspended"). Brightness 20 against 70 made no difference beyond the noise, so the cost is not the lit pixels but
+  the panel running. The display framework has a hook to lower the panel's refresh rate while the face is up
+  (`DISP_PanelChangeFps`, `LCM_DRIVER.change_fps`), but neither our RM67160 driver nor the stock Wear OS kernel's
+  implements it (the stock driver struct, read from the stock boot image, has `change_fps` = NULL and otherwise the
+  same hooks), so stock's always-on draw was no lower. The RM67160 sets its frame rate with manufacturer-page
+  registers that no public document describes (the RM67162/RM67160 datasheet documents only the standard command
+  set: "The frame frequency is changeable by command settings"), so there is nothing documented left to change.
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
