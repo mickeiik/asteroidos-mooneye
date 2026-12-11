@@ -711,6 +711,28 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   same hooks), so stock's always-on draw was no lower. The RM67160 sets its frame rate with manufacturer-page
   registers that no public document describes (the RM67162/RM67160 datasheet documents only the standard command
   set: "The frame frequency is changeable by command settings"), so there is nothing documented left to change.
+- **With the screen on the watch draws 58–83 mA** (`probes/screenon-ab.sh`, build #31, off the cradle, Wi-Fi on,
+  phone connected, 2026-12-11 02:15–02:40, watch face on screen, kept on with mce's never-blank; its stay-on blank
+  inhibit does not hold, the lock screen blanked after about 11 s). All samples, 3-minute phases:
+
+  | Panel brightness | Round 1 | Round 2 |
+  |---|---|---|
+  | 70 | −61.3 ± 1.7 mA | −72.7 ± 2.0 mA |
+  | 150 | −58.3 ± 0.4 mA | −75.3 ± 1.4 mA |
+  | 255 | −61.8 ± 0.9 mA | −82.8 ± 4.6 mA |
+
+  Brightness is a small part (at most about 10 mA from 70 to 255). With the screen on, one CPU core online,
+  `asteroid-launcher` used about 10 % of it and the GPU and display rendered about 11 frames a second with a
+  static watch face (Mali PP and `mtk_disp` interrupts). Qt's scene-graph logging (`QSG_RENDERER_DEBUG=change`,
+  `QSG_RENDER_TIMING=1` in a temporary `/var/lib/environment/compositor/` file) showed one dirty node per frame,
+  a 516-vertex geometry a little larger than the screen, every 82–99 ms. It is the default wallpaper,
+  `wallpapers/full/000-flatmesh.qml`: qml-asteroid's `FlatMesh`, whose 90 ms timer moves the mesh and redraws the
+  whole screen while it is visible (`flatmesh.cpp`, `m_timer.setInterval(90)`; animated by default, no setting
+  to stop it). The same mesh ships as a still picture, `000-flatmesh.jpg`.
+- **The animated wallpaper costs about 27 mA with the screen on** (`probes/wallpaper-ab.sh`, same conditions,
+  brightness 114 as set by mce, 2026-12-11 02:58–03:11): animated mesh −69.9 / −68.2 mA, still picture of the
+  same mesh −42.2 / −41.8 mA (all samples, two rounds of 3 minutes). GPU frames: about 11.5 a second with the
+  mesh (2085 and 2072 Mali PP interrupts per phase), about 10 a minute with the picture (29 per phase).
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
