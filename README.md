@@ -793,6 +793,34 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
 all samples was −31.6 mA, against −12 mA for the 2 quiet ones (awake 21 % of the time, currlog's holds included).
 
+### Standby with Wi-Fi, GPS and the always-on face off (2026-12-11, night)
+
+Target set on 2026-12-11: a week per charge (278 mAh, about 1.65 mA on average). Wi-Fi off by default, GPS off (the
+phone does location), screen off with tilt-to-wake instead of the always-on face; the phone link over Bluetooth stays.
+
+- **The gauge now resolves small currents** (`probes/gauge-dm.c`). The bq27421 reports any current under its
+  Deadband (data memory subclass 107, offset 1: 5 mA) as 0, and below Sleep Current (subclass 82, offset 31: 10 mA)
+  it sleeps and measures only every 20 s (OpConfig [SLEEP], subclass 64 offset 0: `0x25F8`; TRM SLUUAC5C 2.4.5 and
+  6.4.4.3.1). Every standby reading before was in that regime. gauge-dm (needs `CONFIG_I2C_CHARDEV`, so a kernel
+  with it booted from RAM; MediaTek's `i2c_msg` has two extra fields that plain `read`/`write` on i2c-dev leave
+  uninitialised, and the controller moves 8 bytes per message, so the tool uses `I2C_RDWR` in 8-byte pieces) wrote
+  OpConfig `0x25D8` (gauge sleep off) and Deadband 1 mA, read back with valid checksums, and left CONFIG UPDATE with
+  `EXIT_CFGUPDATE` (no OCV measurement, StateOfCharge not resimulated: 271 → 270 mAh). These live in the gauge's RAM:
+  kept across watch reboots, reset when the battery is disconnected. Defaults to write back: `64:0:2:0x25F8`,
+  `107:1:1:5`.
+- **Nothing wakes the watch while the phone is quiet.** Wi-Fi off, always-on face off, phone connected: one
+  suspend of 1797 s (22:05:33 → 22:35:30, mce `time skip`), ended by the cradle.
+- **Asleep, it draws 4.5 mA** (`/tmp/floor.sh` in the session: off the cradle, lying still, currlog every 30 s for
+  20 min): quiet samples −4.52 ± 0.12 mA (n = 25, sd 0.59). That alone is about 62 h on a full charge, so a week
+  needs the sleeping draw itself to fall by about two thirds: it is hardware left powered in suspend, not wakes.
+- **Each phone notification keeps it awake 1–2 minutes.** In the same 20 min, two notifications from Gadgetbridge
+  (asteroid-launcher `notification begin`, screen on 6 s) were followed by 109 s and 52 s awake: 16 % of the run
+  awake, all samples −8.95 mA.
+- A RAM boot of build #34 (#33 plus `CONFIG_I2C_CHARDEV`) never suspended: mce held `mce_mux` from boot on (released
+  by restarting mce; not seen after a normal boot of #33). And the always-on face (`use_low_power_mode`) came back
+  on after being switched off with `mcetool -E disabled`; not yet found what sets it (mce runs with
+  `/etc/systemd/system/mce.service.d/zz-debug-tmp.conf`, debug logging, until it is).
+
 ## Feature status
 
 | Feature | Port wiki | Here |
