@@ -22,6 +22,10 @@ STAGE=$OUT/stage
 rm -rf "$STAGE"
 cp -a "$HERE/overlay" "$STAGE"
 
+# dconf system defaults (overlay/etc/dconf/db/mooneye.d keyfiles, read through /etc/dconf/profile/user) → the
+# binary database the dconf client reads. dconf from the build host; the format doesn't depend on the CPU.
+dconf compile "$STAGE/etc/dconf/db/mooneye" "$STAGE/etc/dconf/db/mooneye.d"
+
 # native/*.c → static ARM binaries in /usr/sbin (zig from mise.toml).
 mkdir -p "$STAGE/usr/sbin"
 for c in "$HERE"/native/*.c; do

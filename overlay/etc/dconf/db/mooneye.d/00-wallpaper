@@ -1,0 +1,6 @@
+# Default wallpaper: the still picture of the flat mesh instead of the animated one (000-flatmesh.qml, the
+# launcher's built-in default). The animation redraws the whole screen about 11 times a second while the screen is
+# on and costs about 27 mA there (README, "What the sleeping watch draws"). A wallpaper picked in Settings is
+# stored in the user's database and overrides this. Compiled into /etc/dconf/db/mooneye by tools/build-rootfs.sh.
+[desktop/asteroid]
+background-filename='file:///usr/share/asteroid-launcher/wallpapers/full/000-flatmesh.jpg'

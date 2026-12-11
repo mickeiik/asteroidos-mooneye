@@ -733,6 +733,12 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   brightness 114 as set by mce, 2026-12-11 02:58–03:11): animated mesh −69.9 / −68.2 mA, still picture of the
   same mesh −42.2 / −41.8 mA (all samples, two rounds of 3 minutes). GPU frames: about 11.5 a second with the
   mesh (2085 and 2072 Mali PP interrupts per phase), about 10 a minute with the picture (29 per phase).
+- **The still picture is now the default wallpaper** (2026-12-11, chosen by the owner): a dconf system default,
+  `overlay/etc/dconf/db/mooneye.d/00-wallpaper` (`/desktop/asteroid/background-filename` =
+  `000-flatmesh.jpg`), read through `overlay/etc/dconf/profile/user` (`user-db:user`, `system-db:mooneye`);
+  `tools/build-rootfs.sh` compiles it into `/etc/dconf/db/mooneye`. A wallpaper picked in Settings goes to the
+  user database and still wins. Installed on the watch by hand and checked after a launcher restart: `dconf read`
+  gives the picture, and with the screen on the GPU renders 0 frames a second (11 before).
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
