@@ -1,0 +1,94 @@
+From d0983f2b89e8629f703df0e44ae3e8b5e6d9f9a6 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 17:12:13 +0100
+Subject: [PATCH] mt2601 uart: give back the UART clocks the preloader left on
+
+The preloader leaves the UART0 and UART1 clocks on, and clkmgr counts
+each clock it finds on at init as one user (cnt = 1). Nothing owned that
+count: mtk_uart_power_up/down take and drop their own on top of it, so
+both clocks stayed on with no port open. They are in the deep idle
+condition mask (CG_CTRL1 bits 10 and 11), so deep idle never ran: with
+the screen on the CPU only reached the shallower idle state.
+
+At probe, before the port is registered, a port that is not the console
+now gives the preloader's count back; the console keeps it, as
+mtk_uart_console_setup relies on the clock being on. Opening a port
+powers its clock up as before. Suspend no longer saves the registers of a
+closed port, whose clock is now off.
+
+Off the cradle, screen on: 25.8 mA with deep idle, 38.3 mA with it
+switched off at runtime (dpidle_state), same kernel and session.
+---
+ .../misc/mediatek/uart/include/mtk_uart_intf.h |  1 +
+ .../misc/mediatek/uart/mt2601/platform_uart.c  | 18 ++++++++++++++++++
+ drivers/misc/mediatek/uart/uart.c              |  6 ++++--
+ 3 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/misc/mediatek/uart/include/mtk_uart_intf.h b/drivers/misc/mediatek/uart/include/mtk_uart_intf.h
+index 9e5f394e..5b060e0b 100644
+--- a/drivers/misc/mediatek/uart/include/mtk_uart_intf.h
++++ b/drivers/misc/mediatek/uart/include/mtk_uart_intf.h
+@@ -80,6 +80,7 @@ void mtk_uart_config(struct mtk_uart *uart, int datalen, int stop, int parity);
+ void mtk_uart_set_flow_ctrl(struct mtk_uart *uart, int mode);
+ void mtk_uart_power_up(struct mtk_uart *uart);
+ void mtk_uart_power_down(struct mtk_uart *uart);
++void mtk_uart_release_boot_clock(struct mtk_uart *uart);
+ void mtk_uart_get_modem_status(struct mtk_uart *uart);
+ void mtk_uart_rx_pre_handler(struct mtk_uart *uart, int intrs);
+ int mtk_uart_get_interrupt(struct mtk_uart *uart);
+diff --git a/drivers/misc/mediatek/uart/mt2601/platform_uart.c b/drivers/misc/mediatek/uart/mt2601/platform_uart.c
+index 3183a366..0a6bbbc4 100644
+--- a/drivers/misc/mediatek/uart/mt2601/platform_uart.c
++++ b/drivers/misc/mediatek/uart/mt2601/platform_uart.c
+@@ -1372,6 +1372,24 @@ void mtk_uart_power_up(struct mtk_uart *uart)
+ #endif /* End of MACH_FPGA */
+ }
+ /*---------------------------------------------------------------------------*/
++/*
++ * The preloader leaves the UART clocks on, and clkmgr counts each clock it finds on at init as one user
++ * (mt_clkmgr.c: cnt = 1). Nobody owned that count: mtk_uart_power_up/down take and drop their own on top of
++ * it, so a port nobody opens kept its clock on for good, and deep idle never ran (UART0/1_SW_CG are in
++ * dpidle_condition_mask[CG_CTRL1]). Called once per port at probe, before the port is registered: a port
++ * that is not the console gives the preloader's count back. The console keeps it, as mtk_uart_console_setup
++ * relies on the clock being on.
++ */
++void mtk_uart_release_boot_clock(struct mtk_uart *uart)
++{
++#if !defined(MACH_FPGA) && defined(POWER_FEATURE)
++    if (uart == console_port || uart->poweron_count > 0)
++	return;
++    if (clock_is_on(uart->setting->pll_id) && 0 != disable_clock(uart->setting->pll_id, "UART"))
++	MSG(ERR, "release boot clock fail!!\n");
++#endif
++}
++/*---------------------------------------------------------------------------*/
+ void mtk_uart_power_down(struct mtk_uart *uart)
+ {
+ #ifndef MACH_FPGA
+diff --git a/drivers/misc/mediatek/uart/uart.c b/drivers/misc/mediatek/uart/uart.c
+index 01c6466c..fc494d1e 100644
+--- a/drivers/misc/mediatek/uart/uart.c
++++ b/drivers/misc/mediatek/uart/uart.c
+@@ -2356,6 +2356,7 @@ static int mtk_uart_probe(struct platform_device *pdev)
+ 		pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
+ 	}
+ 	uart->port.dev = &pdev->dev;
++	mtk_uart_release_boot_clock(uart);
+ 	err = uart_add_one_port(&mtk_uart_drv, &uart->port);
+ 	if (!err)
+ 		platform_set_drvdata(pdev, uart);
+@@ -2438,8 +2439,9 @@ static int mtk_uart_suspend(struct platform_device *pdev, pm_message_t state)
+ 	if (!uart)
+ 		return -1;
+ 
+-	/* For console_suspend_enabled=0 */
+-	mtk_uart_save(uart);
++	/* For console_suspend_enabled=0. A closed port that is not the console has its clock off: nothing to read. */
++	if (uart == console_port || uart->poweron_count > 0)
++		mtk_uart_save(uart);
+ 
+ 	if ((uart->nport < UART_NR) && (uart != bt_port)) {
+ 		ret = uart_suspend_port(&mtk_uart_drv, &uart->port);
+-- 
+2.56.1
+

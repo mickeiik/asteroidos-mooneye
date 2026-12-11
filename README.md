@@ -127,11 +127,14 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   through `sysinit.target.wants` links; on the watch the launcher fix had only been enabled by hand.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09, build #31 since 2026-12-10 evening (`tools/build-kernel.sh`):
-  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0010`, no debug patches, same
+- Kernel: `boot` holds our kernel since 2026-12-09, build #33 since 2026-12-11 evening (`tools/build-kernel.sh`):
+  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0011`, no debug patches, same
   ramdisk. Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`).
-  Flashed image verified against the partition; after a real reboot Wi-Fi, Bluetooth and suspend mode work. Earlier
-  `boot` contents: build #30 (0001–0009) in `backup/2026-12-10-k30/`, build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
+  Flashed image verified against the partition (sha256 of the first 6979584 bytes); it is the same image that was
+  RAM-booted and measured off the cradle (deep idle, suspend, Wi-Fi, phone link). After the real reboot, on the
+  cradle: Wi-Fi and Bluetooth up, system running; suspend not rechecked there (it does not suspend on USB). Earlier
+  `boot` contents: build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
+  `backup/2026-12-10-k30/`, build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
   `backup/2026-12-10/`, the nightly's kernel in `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
   so something changed it on the watch at some point (not found; it is not redone at boot). systemd refused
@@ -757,6 +760,30 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   After a reboot (2026-12-11): both boot fixes active, the launcher and a newly opened calculator map the
   patched plugin, 0 GPU frames a second on the watch face and with the app open. Gadgetbridge did not reconnect
   by itself after this reboot either; the owner reconnected it by hand.
+- **Deep idle never ran; with it, the screen-on draw drops by a third** (kernel patch 0011, build #33,
+  2026-12-11). MediaTek's deep idle (`mt_idle.c`: the CPU powers down and the bus clocks stop between interrupts)
+  is allowed only when no clock in its condition mask is on. `/sys/power/dpidle_state` showed it blocked by
+  clocks at every try (`dpidle_cnt` 0, `dpidle_block_mask[CG_CTRL1]` = 0x00000c00: `UART0_SW_CG` and
+  `UART1_SW_CG`), with the screen on and off, although no serial port was open (`/proc/tty/driver`, no console
+  on `ttyMT`). The preloader leaves both UART clocks on, and clkmgr counts each clock it finds on at init as one
+  user (`mt_clkmgr.c`: `cnt = 1`); the UART driver's own power up/down went on top of it (1 → 2 → 1), so the
+  clocks never went off (`/proc/clkmgr/clk_test`: both `1, ON`). Patch 0011 gives that count back at probe for
+  a port that is not the console, and suspend no longer reads the registers of a closed port. RAM-booted: both
+  clocks off, the block mask clear on the cradle except the USB clock, and off the cradle `dpidle_cnt` rising.
+  `probes/dpidle-ab.sh` (off the cradle, Wi-Fi on, phone connected, 2026-12-11 15:52–16:17; deep idle switched
+  at runtime with `echo dpidle 1|0 > /sys/power/dpidle_state`, same kernel; 3-minute phases, two rounds, all
+  samples):
+
+  | | Deep idle on | Deep idle off |
+  |---|---|---|
+  | Screen on (still wallpaper, mce never-blank) | −26.0 / −25.5 mA | −38.0 / −38.7 mA |
+  | Always-on face (quiet samples) | −6.73 ± 0.49 mA | −6.75 ± 0.30 mA |
+
+  With the screen on, about 4000 deep idle entries a minute and 12.6 mA less. On the always-on face no difference:
+  the watch is suspended about 94 % of the time, and in its short wakes deep idle entered about 7 times a
+  minute. It was blocked there by the GPU clock (`MFG_MM_SW_CG`, Mali's `MFG_PDN_BG3D` with one user) and
+  `DISP_BLS_SW_CG` (one user while the rest of the display path is off). At about 12 mA for awake time and 5.5 %
+  awake, removing both could save at most about 0.6 mA, under what this gauge resolves; not pursued.
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
