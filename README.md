@@ -754,6 +754,8 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   device and inode), with the screen on: 0 GPU frames a second in three 5-second windows. A comparison with the
   stock plugin in an app was not made (the plugin could not be unmounted while the launcher and booster had it
   mapped); that apps animated before comes from the source and the wallpaper measurement above.
+  After a reboot (2026-12-11): both boot fixes active, the launcher and a newly opened calculator map the
+  patched plugin, 0 GPU frames a second on the watch face and with the app open; the phone reconnected on its own.
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of
