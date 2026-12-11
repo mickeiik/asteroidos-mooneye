@@ -1,0 +1,47 @@
+#!/bin/sh
+# asteroid-flatmesh-still: make qml-asteroid's FlatMesh (the triangle mesh behind every app and in the flat-mesh
+# wallpaper) start still instead of animated.
+#
+# FlatMesh (qml-asteroid src/controls/src/flatmesh.cpp) ends its constructor with setAnimated(true): while visible,
+# a 90 ms timer moves the mesh and redraws the whole screen, about 11 frames a second. With the screen on that
+# was about 27 mA of 69 (README, "What the sleeping watch draws"). Apps get it from Application.qml, which is
+# compiled into the plugin, so there is no setting or file to change; the owner chose the still mesh.
+#
+# The patch is that call's argument: at 0x76b34, "mov r1, #1" (e3a01001) becomes "mov r1, #0" (e3a01000).
+# m_animated starts false, so setAnimated(false) returns at once and the timer never starts; the mesh is still
+# drawn once (updatePaintNode) and its colours still follow the app. A QML item that sets animated: true still
+# animates. The stock file is never modified: it is copied to a tmpfs with the one word changed, verified, and
+# bind-mounted over the original before the user session starts. Known files: stock md5 -> fixed md5.
+SRC=/usr/lib/qml/org/asteroid/controls/libasteroidcontrolsplugin.so
+DIR=/run/asteroid-flatmesh-still
+DST=$DIR/libasteroidcontrolsplugin.so
+grep -q " $SRC " /proc/mounts && { echo "asteroid-flatmesh-still: already applied"; exit 0; }
+sum=$(md5sum "$SRC" | cut -d' ' -f1)
+case "$sum" in
+  efc8ab5dbed9604b967e85f4a24bdad8) want=124734946ed2c07ca51108378f657dbc; at=$((0x76b34)) ;;  # nightly 2026-12-07
+  *) echo "asteroid-flatmesh-still: unknown plugin $sum, leaving it alone"; exit 0 ;;
+esac
+
+# SRC[$1, $1+$2) to stdout. Offsets and lengths are multiples of 4. BusyBox dd has no conv=notrunc and
+# no byte-granular skip, so copy in 4-byte blocks up to a page boundary and in pages after that.
+slice() {
+  o=$1; n=$2
+  h=$(( (4096 - o % 4096) % 4096 )); [ $h -gt $n ] && h=$n
+  [ $h -gt 0 ] && dd if="$SRC" bs=4 skip=$((o / 4)) count=$((h / 4)) 2>/dev/null
+  o=$((o + h)); n=$((n - h)); b=$((n / 4096))
+  [ $b -gt 0 ] && dd if="$SRC" bs=4096 skip=$((o / 4096)) count=$b 2>/dev/null
+  o=$((o + b * 4096)); n=$((n - b * 4096))
+  [ $n -gt 0 ] && dd if="$SRC" bs=4 skip=$((o / 4)) count=$((n / 4)) 2>/dev/null
+  return 0
+}
+
+mkdir -p "$DIR" || exit 1
+grep -q " $DIR " /proc/mounts || mount -t tmpfs -o mode=0755,size=4m asteroid-flatmesh-still "$DIR" || exit 1
+{
+  slice 0 $at
+  printf '\000\020\240\343'  # mov r1, #0
+  tail -c +$((at + 4 + 1)) "$SRC"
+} > "$DST" || exit 1
+got=$(md5sum "$DST" | cut -d' ' -f1)
+[ "$got" = "$want" ] || { echo "asteroid-flatmesh-still: verify failed ($got)"; rm -f "$DST"; exit 1; }
+chmod 0755 "$DST" && mount --bind "$DST" "$SRC" && echo "asteroid-flatmesh-still: applied ($sum -> $got)"

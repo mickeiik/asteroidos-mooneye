@@ -120,6 +120,11 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   face on every resume from suspend (see [Battery drain](#battery-drain-2026-12-09)). Same pattern as
   `mt6630-ble-fix`: the stock binary is copied to a tmpfs, patched, checked by md5, given the stock file capabilities
   and bind-mounted over the original. Patch source: `tools/launcher-ambient-fix/`.
+- Still mesh in apps: `asteroid-flatmesh-still` patches qml-asteroid's controls plugin at boot so `FlatMesh` (the
+  mesh behind every app) starts still instead of redrawing the screen about 11 times a second (see "The animated
+  wallpaper costs about 27 mA"). One word: the constructor's `setAnimated(true)` becomes `setAnimated(false)`.
+  Same pattern as the launcher fix (tmpfs copy, md5 check, bind mount). `tools/build-rootfs.sh` now enables both
+  through `sysinit.target.wants` links; on the watch the launcher fix had only been enabled by hand.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
 - Kernel: `boot` holds our kernel since 2026-12-09, build #31 since 2026-12-10 evening (`tools/build-kernel.sh`):
@@ -739,6 +744,16 @@ show the current of the sleeping watch alone. Off the cradle, screen off, no Blu
   `tools/build-rootfs.sh` compiles it into `/etc/dconf/db/mooneye`. A wallpaper picked in Settings goes to the
   user database and still wins. Installed on the watch by hand and checked after a launcher restart: `dconf read`
   gives the picture, and with the screen on the GPU renders 0 frames a second (11 before).
+- **The mesh behind apps is still too** (2026-12-11, chosen by the owner). Apps get the same `FlatMesh` from
+  `Application.qml`, which is compiled into `libasteroidcontrolsplugin.so`, so there is no file or setting to
+  change. `overlay/usr/sbin/asteroid-flatmesh-still` (unit `asteroid-flatmesh-still.service`) patches the
+  argument of the constructor's `setAnimated(true)` call at 0x76b34 (`mov r1, #1` → `mov r1, #0`; plugin md5
+  efc8ab5d… → 12473494…) in a tmpfs copy and bind-mounts it. `m_animated` starts false, so the timer never
+  starts; the mesh is drawn once and still takes the app's colours, and QML that sets `animated: true` still
+  animates. Checked on the watch: the calculator, opened in a fresh booster that maps the patched file (tmpfs
+  device and inode), with the screen on: 0 GPU frames a second in three 5-second windows. A comparison with the
+  stock plugin in an app was not made (the plugin could not be unmounted while the launcher and booster had it
+  mapped); that apps animated before comes from the source and the wallpaper measurement above.
 
 
 The other part of the drain is the wakes. Over 885 s with Apple AWDL frames at about one a second, the mean of

@@ -103,6 +103,9 @@ symlink $W/multi-user.target.wants/mooneye-sshd.service $W/mooneye-sshd.service
 symlink $W/multi-user.target.wants/mooneye-wifi-on.service $W/mooneye-wifi-on.service
 symlink $W/multi-user.target.wants/mooneye-wifi-screen.service $W/mooneye-wifi-screen.service
 mkdir $W/timers.target.wants
+mkdir $W/sysinit.target.wants
+symlink $W/sysinit.target.wants/asteroid-launcher-ambient-fix.service ../asteroid-launcher-ambient-fix.service
+symlink $W/sysinit.target.wants/asteroid-flatmesh-still.service ../asteroid-flatmesh-still.service
 mkdir /data/bluetooth
 symlink $W/timers.target.wants/mooneye-gps-epo.timer $W/mooneye-gps-epo.timer
 symlink $W/timers.target.wants/mooneye-gps-guard.timer $W/mooneye-gps-guard.timer

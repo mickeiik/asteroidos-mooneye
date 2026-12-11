@@ -1,0 +1,13 @@
+[Unit]
+Description=Patch qml-asteroid's FlatMesh so the mesh behind apps starts still instead of animated
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target user@1000.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/asteroid-flatmesh-still
+
+[Install]
+WantedBy=sysinit.target
