@@ -826,6 +826,17 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   the accelerometer for the gesture. Quiet samples (all 56; about 2.5 s awake per 7-minute phase in both): on
   −4.07 ± 0.07 and −4.07 ± 0.07 mA, off −3.79 ± 0.11 and −3.93 ± 0.07 mA (n = 14 each). The gauge reads whole mA
   and almost every sample is 4, so this is the size of the effect, not a precise figure.
+- **The Bluetooth link costs about 2 mA asleep, half the floor** (`probes/bt-ab.sh`, 2026-12-12 evening, on the
+  cradle under fake_unplug). Round 1, quiet samples (n = 14 each): connected to the S10+ −4.00 mA (every sample
+  4), phone blocked so the watch only advertises −2.00 mA (every sample 2), Bluetooth powered off −2.14 ± 0.10 mA.
+  Advertising costs nothing measurable; the connected link (interval 67.5 ms, slave latency 4 from patch 0009, so
+  the radio listens about every 340 ms) costs 2 mA. Round 2 off and advertising agreed (−2.07, −2.0 apart from two
+  wakes); its connected phase is void, see the next point.
+- **A reconnect made while the watch sleeps does not hold** (same run, phone log). After the round 1 power-on and
+  unblock the phone reconnected at 21:02:17, 21:02:50, 21:06:29, 21:07:24 and 21:12:30 and dropped each link after
+  about 33 s from its own side (`disconnected w/ reason: (1100) Local request`); the watch was let back to sleep
+  right after the first. When it was awake (on USB) the same sequence reconnected for good (20:31–20:32, and at
+  21:29 after one 30 s drop). The 30 s is the length of the SMP timeout patch 0010 dealt with; not yet looked into.
 - **A test script must hold a wake lock between samples.** Off the cradle, autosleep freezes any process at the
   next suspend, and with the phone quiet nothing wakes the watch for half an hour: the first touch run spent 2 h
   on 35 min of work, frozen inside `awake.sh` and in `bsleep` (which waits for a wake it doesn't cause). touch-ab.sh
