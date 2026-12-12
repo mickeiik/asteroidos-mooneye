@@ -821,6 +821,11 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   setting does not reach it) the maXTouch is left scanning every 48 ms when the screen goes off (T7 partial deep
   sleep in `mxt_stop`); with 0 it goes to full deep sleep. Quiet samples: on −4.30 ± 0.15 mA (n = 10), off
   −4.00 mA (n = 12, all 4). Not the bulk of the 4.5 mA.
+- **Tilt-to-wake costs about 0.2 mA asleep** (`probes/tilt-ab.sh`, 2026-12-12 evening, on the cradle under
+  fake_unplug, S10+ connected, two rounds). With mce's wrist-gesture detection on, the sensor hub keeps watching
+  the accelerometer for the gesture. Quiet samples (all 56; about 2.5 s awake per 7-minute phase in both): on
+  −4.07 ± 0.07 and −4.07 ± 0.07 mA, off −3.79 ± 0.11 and −3.93 ± 0.07 mA (n = 14 each). The gauge reads whole mA
+  and almost every sample is 4, so this is the size of the effect, not a precise figure.
 - **A test script must hold a wake lock between samples.** Off the cradle, autosleep freezes any process at the
   next suspend, and with the phone quiet nothing wakes the watch for half an hour: the first touch run spent 2 h
   on 35 min of work, frozen inside `awake.sh` and in `bsleep` (which waits for a wake it doesn't cause). touch-ab.sh
