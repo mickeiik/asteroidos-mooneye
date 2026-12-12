@@ -1,0 +1,192 @@
+From fff4a1099c2db0e93c293aa0a3ee78a996f1e8d8 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Sat, 12 Dec 2026 16:04:05 +0100
+Subject: [PATCH] mt2601 battery: fake_unplug, measure the watch on battery
+ while it sits on the cradle
+
+On the cradle the watch cannot be measured: the battery driver holds a
+wake lock while a charger is present (no CONFIG_CHARGING_ON_SUSPEND_SUPPORT),
+USB holds its own and keeps the USB clocks on, which blocks deep idle,
+and the charger feeds the battery, so the gauge reads the charge current.
+
+Writing N seconds to /sys/devices/platform/battery/fake_unplug makes
+get_charger_detect_status() report no charger, turns charging off under
+bat_mutex, and runs do_chrdet_int_task(), the path a real unplug takes:
+the battery wake lock is dropped and USB disconnects. The charger
+watchdog is no longer kicked meanwhile. An ALARM_BOOTTIME alarm ends it
+after N seconds (at most 6 h) and wakes the watch to do so; writing 0
+ends it at once. Reading gives the seconds left.
+
+At the end the cached charger type is cleared, so BC1.1 detection runs
+again as on a real plug. Without that, USB came back after a fake unplug
+during which the watch stayed awake, but not after one during which it
+slept: the USB controller had lost its state in suspend, and the host
+never saw the device again until the pullup was toggled. With the
+detection redone, the host enumerated it 1 s after the end of a 120 s
+fake unplug with two suspends.
+
+On the cradle, under fake_unplug: battery status "Not charging" (as off
+the cradle), the gauge reports discharge, 15 suspends in 7 minutes.
+---
+ .../mediatek/power/mt2601/charging_hw_pmic.c  |  9 ++
+ .../power/mediatek/mt2601/battery_common.c    | 89 ++++++++++++++++++-
+ 2 files changed, 97 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/misc/mediatek/power/mt2601/charging_hw_pmic.c b/drivers/misc/mediatek/power/mt2601/charging_hw_pmic.c
+index 238a7490..3e57cb64 100644
+--- a/drivers/misc/mediatek/power/mt2601/charging_hw_pmic.c
++++ b/drivers/misc/mediatek/power/mt2601/charging_hw_pmic.c
+@@ -68,6 +68,15 @@ kal_bool chargin_hw_init_done = KAL_TRUE;
+ kal_bool charging_type_det_done = KAL_TRUE;
+ static CHARGER_TYPE g_charger_type = CHARGER_UNKNOWN;
+ 
++/*
++ * Called by fake_unplug (battery_common.c) when it ends: forget the charger type, so that it is detected again
++ * (BC1.1) as on a real plug. The cache is otherwise only cleared when VBUS drops, which a fake unplug never does.
++ */
++void charging_forget_charger_type(void)
++{
++	g_charger_type = CHARGER_UNKNOWN;
++}
++
+ #if defined(MTK_WIRELESS_CHARGER_SUPPORT)
+ #define WIRELESS_CHARGER_EXIST_STATE 0
+ int wireless_charger_gpio_number   = (168 | 0x80000000);
+diff --git a/drivers/power/mediatek/mt2601/battery_common.c b/drivers/power/mediatek/mt2601/battery_common.c
+index 40669a62..ce660c93 100644
+--- a/drivers/power/mediatek/mt2601/battery_common.c
++++ b/drivers/power/mediatek/mt2601/battery_common.c
+@@ -209,6 +209,15 @@ int g_present_2nd = 0;
+ static int cmd_discharging = -1;
+ static int adjust_power = -1;
+ 
++/*
++ * fake_unplug, a measurement switch. While it is on, the driver acts as if the cable were out although the cradle
++ * still supplies VBUS: charging is off, the battery wake lock is dropped and USB disconnects. The watch then runs
++ * from its battery and can suspend and reach deep idle on the cradle, and the gauge reads its own draw. Writing a
++ * number of seconds to /sys/devices/platform/battery/fake_unplug turns it on; it ends when that time is up (an
++ * alarm that wakes the watch) or when 0 is written. Reading it gives the seconds left, 0 when it is off.
++ */
++static kal_bool chr_det_faked_off = KAL_FALSE;
++
+ /* ////////////////////////////////////////////////////////////////////////////// */
+ /* FOR ANDROID BATTERY SERVICE */
+ /* ////////////////////////////////////////////////////////////////////////////// */
+@@ -356,6 +365,8 @@ int get_charger_detect_status(void)
+ {
+ 	kal_bool chr_status;
+ 
++	if (chr_det_faked_off)
++		return KAL_FALSE;
+ 	battery_charging_control(CHARGING_CMD_GET_CHARGER_DET_STATUS, &chr_status);
+ 	return chr_status;
+ }
+@@ -2703,6 +2714,77 @@ void do_chrdet_int_task(void)
+ }
+ 
+ 
++#define FAKE_UNPLUG_MAX_S (6 * 3600)
++
++static DEFINE_MUTEX(fake_unplug_mutex);
++static struct alarm fake_unplug_alarm;
++static struct work_struct fake_unplug_end_work;
++static struct wake_lock fake_unplug_lock;
++
++extern void charging_forget_charger_type(void);
++
++/* secs > 0: fake the unplug, or extend it, for secs seconds. 0: end it. */
++static void fake_unplug_set(unsigned int secs)
++{
++	kal_uint32 charging_enable = KAL_FALSE;
++	kal_bool was;
++
++	mutex_lock(&fake_unplug_mutex);
++	alarm_cancel(&fake_unplug_alarm);
++	was = chr_det_faked_off;
++	if (secs > 0) {
++		/* Under bat_mutex, so BAT_thread cannot turn charging back on in between. */
++		mutex_lock(&bat_mutex);
++		chr_det_faked_off = KAL_TRUE;
++		battery_charging_control(CHARGING_CMD_ENABLE, &charging_enable);
++		mutex_unlock(&bat_mutex);
++		alarm_start_relative(&fake_unplug_alarm, ktime_set(secs, 0));
++	} else {
++		chr_det_faked_off = KAL_FALSE;
++		charging_forget_charger_type();
++	}
++	pr_info("[fake_unplug] %s, %u s\n", chr_det_faked_off ? "on" : "off", secs);
++	/* The path a real plug or unplug takes: battery wake lock, USB, charging state. */
++	if (was != chr_det_faked_off)
++		do_chrdet_int_task();
++	mutex_unlock(&fake_unplug_mutex);
++}
++
++static void fake_unplug_end_work_func(struct work_struct *work)
++{
++	fake_unplug_set(0);
++}
++
++static enum alarmtimer_restart fake_unplug_alarm_func(struct alarm *alarm, ktime_t now)
++{
++	/* Keeps the watch awake until the work has run; from then on the battery wake lock does (charger back). */
++	wake_lock_timeout(&fake_unplug_lock, 5 * HZ);
++	schedule_work(&fake_unplug_end_work);
++	return ALARMTIMER_NORESTART;
++}
++
++static ssize_t show_fake_unplug(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct timespec left = { 0, 0 };
++
++	if (chr_det_faked_off)
++		left = ktime_to_timespec(alarm_expires_remaining(&fake_unplug_alarm));
++	return sprintf(buf, "%ld\n", left.tv_sec > 0 ? (long)left.tv_sec : 0L);
++}
++
++static ssize_t store_fake_unplug(struct device *dev, struct device_attribute *attr,
++				 const char *buf, size_t size)
++{
++	unsigned int secs;
++
++	if (kstrtouint(buf, 0, &secs) || secs > FAKE_UNPLUG_MAX_S)
++		return -EINVAL;
++	fake_unplug_set(secs);
++	return size;
++}
++
++static DEVICE_ATTR(fake_unplug, 0644, show_fake_unplug, store_fake_unplug);
++
+ /* Boot time of the last battery update: battery_resume runs one when BAT_TASK_PERIOD has passed since it. */
+ static struct timespec bat_last_update_time;
+ 
+@@ -3090,7 +3172,8 @@ int charger_hv_detect_sw_thread_handler(void *unused)
+ 					    "[charger_hv_detect_sw_thread_handler] upmu_chr_get_vcdt_hv_det() != 1\n");
+ 		}
+ 
+-		if (chargin_hw_init_done)
++		/* Charging is off while fake_unplug is on: leave its watchdog off too. */
++		if (chargin_hw_init_done && !chr_det_faked_off)
+ 			battery_charging_control(CHARGING_CMD_RESET_WATCH_DOG_TIMER, NULL);
+ 
+ 		hrtimer_start(&charger_hv_detect_timer, ktime, HRTIMER_MODE_REL);
+@@ -3234,6 +3317,9 @@ static int battery_probe(struct platform_device *dev)
+ 			    g_platform_boot_mode);
+ 
+ 	wake_lock_init(&battery_suspend_lock, WAKE_LOCK_SUSPEND, "battery suspend wakelock");
++	wake_lock_init(&fake_unplug_lock, WAKE_LOCK_SUSPEND, "fake_unplug");
++	alarm_init(&fake_unplug_alarm, ALARM_BOOTTIME, fake_unplug_alarm_func);
++	INIT_WORK(&fake_unplug_end_work, fake_unplug_end_work_func);
+ 
+ 	#ifdef CONFIG_CHARGING_ON_SUSPEND_SUPPORT
+ 	wake_lock_init(&battery_alarm_lock, WAKE_LOCK_SUSPEND, "battery alarm wakelock");
+@@ -3340,6 +3426,7 @@ static int battery_probe(struct platform_device *dev)
+ 		    device_create_file(&(dev->dev), &dev_attr_FG_Battery_CurrentConsumption);
+ 		ret_device_file = device_create_file(&(dev->dev), &dev_attr_FG_SW_CoulombCounter);
+ 		ret_device_file = device_create_file(&(dev->dev), &dev_attr_Charging_CallState);
++		ret_device_file = device_create_file(&(dev->dev), &dev_attr_fake_unplug);
+ 	}
+ 
+ 	/* battery_meter_initial();      //move to mt_battery_GetBatteryData() to decrease booting time */
+-- 
+2.56.1
+

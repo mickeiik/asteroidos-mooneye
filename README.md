@@ -127,13 +127,13 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   through `sysinit.target.wants` links; on the watch the launcher fix had only been enabled by hand.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09, build #33 since 2026-12-11 evening (`tools/build-kernel.sh`):
-  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0011`, no debug patches, same
+- Kernel: `boot` holds our kernel since 2026-12-09, build #35 since 2026-12-12 afternoon (`tools/build-kernel.sh`):
+  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0012`, no debug patches, same
   ramdisk. Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`).
   Flashed image verified against the partition (sha256 of the first 6979584 bytes); it is the same image that was
-  RAM-booted and measured off the cradle (deep idle, suspend, Wi-Fi, phone link). After the real reboot, on the
-  cradle: Wi-Fi and Bluetooth up, system running; suspend not rechecked there (it does not suspend on USB). Earlier
-  `boot` contents: build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
+  RAM-booted and tested on the cradle (fake_unplug cycles with suspend, USB back each time). After the real reboot:
+  a 120 s fake_unplug with two suspends, USB back 1 s after the end. Earlier `boot` contents: build #33 (0001–0011)
+  in `backup/2026-12-12-k33/`, build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
   `backup/2026-12-10-k30/`, build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
   `backup/2026-12-10/`, the nightly's kernel in `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
@@ -830,6 +830,36 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   by restarting mce; not seen after a normal boot of #33). And the always-on face (`use_low_power_mode`) came back
   on after being switched off with `mcetool -E disabled`; not yet found what sets it (mce runs with
   `/etc/systemd/system/mce.service.d/zz-debug-tmp.conf`, debug logging, until it is).
+
+### Measuring on the cradle: fake_unplug (2026-12-12)
+
+On the cradle the watch cannot be measured: the battery driver holds a wake lock while a charger is present (this
+kernel has no `CONFIG_CHARGING_ON_SUSPEND_SUPPORT`), USB holds its own and keeps the USB clocks on (they block deep
+idle), and the charger feeds the battery, so the gauge reads the charge current. So every measurement needed the
+watch lifted off and put back by hand.
+
+- **Kernel patch 0012 adds `/sys/devices/platform/battery/fake_unplug`.** Writing N seconds makes the driver report
+  no charger (`get_charger_detect_status()`), turns charging off and runs the path a real unplug takes
+  (`do_chrdet_int_task()`): the battery wake lock is dropped and USB disconnects. An alarm (`ALARM_BOOTTIME`, wakes
+  the watch) ends it after N seconds, at most 6 h; writing 0 ends it at once; reading gives the seconds left. While
+  it is on there is no USB, so a test is a script started with `systemd-run` that writes the switch, measures, and
+  ends it or lets the alarm do so.
+- **On the cradle under fake_unplug the watch runs on its battery and sleeps:** battery status "Not charging" (what
+  the driver also reports off the cradle), the gauge reports discharge, 15 suspends in 7 minutes
+  (`probes/fu-check.sh`).
+- **After a fake unplug during which the watch slept, USB did not come back** until the watch was lifted and put
+  back; after one during which it stayed awake, it came back 1 s after the end (`probes/fu-usb.sh`). The USB
+  controller loses its state in suspend (FIFO, DMA and endpoint registers read 0 afterwards; VUSB stays on): it
+  raised its pullup again but the PC never saw a device (address 0) until the pullup was toggled (`soft_connect`
+  off and on brought it back in 2 s). A real plug runs the charger-type detection (BC1.1) before USB starts; the
+  fake one skipped it, as the type is cached until VBUS drops. With the cache cleared at the end, USB came back
+  1 s after the end of each sleeping run: twice from RAM (#35) and once after flashing it.
+- **Does a reading under fake_unplug equal one off the cradle? Not settled.** In one run (16:00–16:07, S10+
+  connected, screen off), the quiet samples read −2 to −4 mA on the cradle under fake_unplug and −4 mA after the
+  watch was lifted mid-run; the gauge resolves 1 mA, the samples were few and a notification fell in between.
+  `probes/fu-ab.sh` does it properly (fake on the cradle, then one lift, same kernel and phone) and needs one lift.
+- The phone is now a Samsung S10+ (Gadgetbridge, LE link to `mooneye` <watch-bt-address>, reachable over adb); the
+  Pixel 7a is no longer used. Older probes wait for the Pixel's address; fu-ab.sh waits for the S10+.
 
 ## Feature status
 
