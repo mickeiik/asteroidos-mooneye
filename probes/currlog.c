@@ -129,5 +129,19 @@ int main(int argc, char **argv)
 		var = nc > 1 ? (csum2 - nc * mean * mean) / (nc - 1) : 0;
 		printf("# clean n=%d mean_mA=%.2f stderr_mA=%.2f\n", nc, mean, nc ? sqrt(var / nc) : 0);
 	}
+	/*
+	 * CURRLOG_HOLD=name: before exiting (still awake through EPOLLWAKEUP), take a 10 s kernel wake lock of that name,
+	 * so the calling script runs its next command before the watch suspends again; the script takes its own lock
+	 * and releases this one. Without it, a script that runs between currlog calls is frozen at the next suspend
+	 * until some unrelated wake.
+	 */
+	if (getenv("CURRLOG_HOLD")) {
+		FILE *w = fopen("/sys/power/wake_lock", "w");
+
+		if (w) {
+			fprintf(w, "%s 10000000000", getenv("CURRLOG_HOLD"));
+			fclose(w);
+		}
+	}
 	return 0;
 }

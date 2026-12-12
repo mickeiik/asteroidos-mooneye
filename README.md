@@ -816,6 +816,16 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
 - **Each phone notification keeps it awake 1–2 minutes.** In the same 20 min, two notifications from Gadgetbridge
   (asteroid-launcher `notification begin`, screen on 6 s) were followed by 109 s and 52 s awake: 16 % of the run
   awake, all samples −8.95 mA.
+- **The touch controller's double-tap wake costs about 0.3 mA** (`probes/touch-ab.sh`, 2026-12-12 night, one round
+  of each: the second never ran). With `double_click_wake_enable` = 1 (the driver's default; mce's double-tap
+  setting does not reach it) the maXTouch is left scanning every 48 ms when the screen goes off (T7 partial deep
+  sleep in `mxt_stop`); with 0 it goes to full deep sleep. Quiet samples: on −4.30 ± 0.15 mA (n = 10), off
+  −4.00 mA (n = 12, all 4). Not the bulk of the 4.5 mA.
+- **A test script must hold a wake lock between samples.** Off the cradle, autosleep freezes any process at the
+  next suspend, and with the phone quiet nothing wakes the watch for half an hour: the first touch run spent 2 h
+  on 35 min of work, frozen inside `awake.sh` and in `bsleep` (which waits for a wake it doesn't cause). touch-ab.sh
+  now holds its own lock except while currlog samples, and currlog with `CURRLOG_HOLD=name` takes a 10 s wake lock
+  before exiting so the script's next command runs.
 - A RAM boot of build #34 (#33 plus `CONFIG_I2C_CHARDEV`) never suspended: mce held `mce_mux` from boot on (released
   by restarting mce; not seen after a normal boot of #33). And the always-on face (`use_low_power_mode`) came back
   on after being switched off with `mcetool -E disabled`; not yet found what sets it (mce runs with
