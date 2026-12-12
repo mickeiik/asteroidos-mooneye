@@ -831,7 +831,27 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   4), phone blocked so the watch only advertises −2.00 mA (every sample 2), Bluetooth powered off −2.14 ± 0.10 mA.
   Advertising costs nothing measurable; the connected link (interval 67.5 ms, slave latency 4 from patch 0009, so
   the radio listens about every 340 ms) costs 2 mA. Round 2 off and advertising agreed (−2.07, −2.0 apart from two
-  wakes); its connected phase is void, see the next point.
+  wakes); its connected phase is void, see the next point. Phase "adv" used `bluetoothctl block`: don't.
+- **`bluetoothctl block` made the phone delete the bond** (same run, phone log). At 20:46:47, during the first
+  advertising phase, the S10+ connected to the blocked watch, the watch refused encryption with "key missing"
+  (status 0x06), and Android removed the bond (`btm_sec_encrypt_change: remove device, status=0x06`,
+  `BOND_BONDED => BOND_NONE`). Every link after that started a new pairing that nobody confirmed and dropped after
+  30 s (21:02:17, 21:02:50, 21:06:29, 21:07:24, 21:29:06, 21:29:40, 21:32:56; `fail_reason=99`). These drops were
+  first taken for a reconnect-while-asleep problem; they are the lost bond. So only round 1's connected phase (before
+  20:46) is valid, and the S10+ has to be paired again. For a "no link" phase use `bluetoothctl power off`, which
+  kept the bond when tried by hand (20:31). `probes/blelat-ab.sh` (slave latency 4 vs 24) ran without a working
+  link and measured nothing.
+- **Tilt-to-wake costs about 0.2 mA asleep** (`probes/tilt-ab.sh`, 2026-12-12 evening, on the cradle under
+  fake_unplug, S10+ connected, two rounds). With mce's wrist-gesture detection on, the sensor hub keeps watching
+  the accelerometer for the gesture. Quiet samples (all 56; about 2.5 s awake per 7-minute phase in both): on
+  −4.07 ± 0.07 and −4.07 ± 0.07 mA, off −3.79 ± 0.11 and −3.93 ± 0.07 mA (n = 14 each). The gauge reads whole mA
+  and almost every sample is 4, so this is the size of the effect, not a precise figure.
+- **The Bluetooth link costs about 2 mA asleep, half the floor** (`probes/bt-ab.sh`, 2026-12-12 evening, on the
+  cradle under fake_unplug). Round 1, quiet samples (n = 14 each): connected to the S10+ −4.00 mA (every sample
+  4), phone blocked so the watch only advertises −2.00 mA (every sample 2), Bluetooth powered off −2.14 ± 0.10 mA.
+  Advertising costs nothing measurable; the connected link (interval 67.5 ms, slave latency 4 from patch 0009, so
+  the radio listens about every 340 ms) costs 2 mA. Round 2 off and advertising agreed (−2.07, −2.0 apart from two
+  wakes); its connected phase is void, see the next point. Phase "adv" used `bluetoothctl block`: don't.
 - **A reconnect made while the watch sleeps does not hold** (same run, phone log). After the round 1 power-on and
   unblock the phone reconnected at 21:02:17, 21:02:50, 21:06:29, 21:07:24 and 21:12:30 and dropped each link after
   about 33 s from its own side (`disconnected w/ reason: (1100) Local request`); the watch was let back to sleep
