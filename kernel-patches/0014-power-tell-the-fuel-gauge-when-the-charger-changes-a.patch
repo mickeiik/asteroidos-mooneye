@@ -1,0 +1,117 @@
+From ab528c19703730bf9d745beeca344cad7db386c5 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 20:01:31 +0100
+Subject: [PATCH] power: tell the fuel gauge when the charger changes, and
+ report its status changes
+
+bq27xxx_battery_status() follows the charger (BMT_status.charger_exist),
+but the vendor driver sends a uevent only when the capacity changes, and
+the gauge was not told about charger changes: after an unplug at 100%,
+udev and mce kept the gauge's "Full" from the cradle (mce takes a battery
+that says Full for a connected charger) until the capacity dropped or the
+gauge polled, 360 s of awake time later.
+
+- ac and usb list the gauge (bq27421-0) in supplied_to, so the power
+  supply core calls its external_power_changed() when they change.
+- external_power_changed() runs the update and waits for it, while the
+  core's wakeup source still holds off suspend.
+- The update sends a uevent when the reported status changes.
+---
+ drivers/power/bq27xxx_battery.c               | 23 +++++++++++++++++--
+ .../power/mediatek/mt2601/battery_common.c    | 16 +++++++++++--
+ 2 files changed, 35 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/power/bq27xxx_battery.c b/drivers/power/bq27xxx_battery.c
+index 2924171d..ed1f0a08 100644
+--- a/drivers/power/bq27xxx_battery.c
++++ b/drivers/power/bq27xxx_battery.c
+@@ -836,8 +836,13 @@ static void dump_bq27xxx_regs(struct bq27xxx_device_info *di)
+ }
+ 
+ 
++static int bq27xxx_battery_status(struct bq27xxx_device_info *di,
++				  union power_supply_propval *val);
++
+ static void bq27xxx_battery_update(struct bq27xxx_device_info *di)
+ {
++	static int last_status = -1;
++	union power_supply_propval val;
+ 	struct bq27xxx_reg_cache cache = {0, };
+ 	bool has_ci_flag = di->chip == BQ27000 || di->chip == BQ27010;
+ 	bool has_singe_flag = di->chip == BQ27000 || di->chip == BQ27010;
+@@ -930,6 +935,16 @@ static void bq27xxx_battery_update(struct bq27xxx_device_info *di)
+ 	if (memcmp(&di->cache, &cache, sizeof(cache)) != 0)
+ 		di->cache = cache;
+ 
++	/*
++	 * The status follows the charger as well (bq27xxx_battery_status()). udev and mce only learn
++	 * a value from a uevent, and mce takes a battery that says "Full" for a charger: without this,
++	 * the "Full" of the cradle outlived an unplug at 100% until the capacity dropped (2026-12-13).
++	 */
++	if (!bq27xxx_battery_status(di, &val) && val.intval != last_status) {
++		last_status = val.intval;
++		power_supply_changed(di->bat);
++	}
++
+ 	di->last_update = jiffies;
+ }
+ 
+@@ -1620,8 +1635,12 @@ static void bq27xxx_external_power_changed(struct power_supply *psy)
+ {
+ 	struct bq27xxx_device_info *di = power_supply_get_drvdata(psy);
+ 
+-	cancel_delayed_work_sync(&di->work);
+-	schedule_delayed_work(&di->work, 0);
++	/*
++	 * Called by a charger's power_supply_changed() work, which holds a wakeup source until this
++	 * returns: update now instead of only queueing, or the watch may suspend first.
++	 */
++	mod_delayed_work(system_wq, &di->work, 0);
++	flush_delayed_work(&di->work);
+ }
+ 
+ static int bq27xxx_soft_reset(struct bq27xxx_device_info *di)
+diff --git a/drivers/power/mediatek/mt2601/battery_common.c b/drivers/power/mediatek/mt2601/battery_common.c
+index ce660c93..b167747e 100644
+--- a/drivers/power/mediatek/mt2601/battery_common.c
++++ b/drivers/power/mediatek/mt2601/battery_common.c
+@@ -590,6 +590,18 @@ static struct wireless_data wireless_main = {
+ };
+ #endif
+ 
++/*
++ * The fuel gauge's status follows the charger (bq27xxx_battery_status()). Listing it here makes the
++ * power supply core call its external_power_changed() whenever "ac" or "usb" change, plugged or
++ * unplugged (fake_unplug included), so it reports the new status at once instead of at its next
++ * poll, 360 s of awake time later.
++ */
++static char *charger_supplicants[] = { "bq27421-0" };
++static const struct power_supply_config charger_psy_cfg = {
++	.supplied_to = charger_supplicants,
++	.num_supplicants = ARRAY_SIZE(charger_supplicants),
++};
++
+ /* ac_data initialization */
+ static struct ac_data ac_main = {
+ 	.psd = {
+@@ -3325,7 +3337,7 @@ static int battery_probe(struct platform_device *dev)
+ 	wake_lock_init(&battery_alarm_lock, WAKE_LOCK_SUSPEND, "battery alarm wakelock");
+ 	#endif
+ 	/* Integrate with Android Battery Service */
+-	ac_main.psy = power_supply_register(&(dev->dev), &ac_main.psd, NULL);
++	ac_main.psy = power_supply_register(&(dev->dev), &ac_main.psd, &charger_psy_cfg);
+ 	if (IS_ERR(ac_main.psy)) {
+ 		battery_xlog_init_printk(BAT_LOG_CRTI, "[BAT_probe] power_supply_register AC Fail !!\n");
+         ret = PTR_ERR(ac_main.psy);
+@@ -3333,7 +3345,7 @@ static int battery_probe(struct platform_device *dev)
+ 	}
+ 	battery_xlog_init_printk(BAT_LOG_CRTI, "[BAT_probe] power_supply_register AC Success !!\n");
+ 
+-	usb_main.psy = power_supply_register(&(dev->dev), &usb_main.psd, NULL);
++	usb_main.psy = power_supply_register(&(dev->dev), &usb_main.psd, &charger_psy_cfg);
+ 	if (IS_ERR(usb_main.psy)) {
+ 		battery_xlog_init_printk(BAT_LOG_CRTI,
+ 				    "[BAT_probe] power_supply_register USB Fail !!\n");
+-- 
+2.56.1
+

@@ -129,13 +129,13 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   through `sysinit.target.wants` links; on the watch the launcher fix had only been enabled by hand.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09, build #38 since 2026-12-13 09:43 (`tools/build-kernel.sh`):
-  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0013`, no debug patches, same
+- Kernel: `boot` holds our kernel since 2026-12-09, build #40 since 2026-12-13 20:02 (`tools/build-kernel.sh`):
+  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0014`, no debug patches, same
   ramdisk. Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`).
-  Flashed image verified against the partition (sha256 of the first 6979584 bytes, `02a88d1c…`); it is the same
-  image that was RAM-booted and tested on the cradle (80 min of fake_unplug, gauge status, see the standby
-  section), and it booted on its own after the flash. Earlier `boot` contents: build #35 (0001–0012, sha256
-  `253fa93e…`) in `backup/2026-12-13-k35/`, build #33 (0001–0011) in `backup/2026-12-12-k33/`, build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
+  Flashed image verified against the partition (sha256 of the first 6979584 bytes, `98a9e804…`); it is the same
+  image that was RAM-booted and tested on the cradle (`probes/fu-mce.sh`, see the standby section), and it booted
+  on its own after the flash. Earlier `boot` contents: build #38 (0001–0013, sha256 `02a88d1c…`) in
+  `images/build/boot-k38.img`, build #35 (0001–0012, sha256 `253fa93e…`) in `backup/2026-12-13-k35/`, build #33 (0001–0011) in `backup/2026-12-12-k33/`, build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
   `backup/2026-12-10-k30/`, build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
   `backup/2026-12-10/`, the nightly's kernel in `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
@@ -858,6 +858,14 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   (n = 14 each): latency 4 −4.00 and −4.15 mA (round 2: 13 samples, the 14th caught the screen on, see the gauge
   status point), latency 24 −4.07 and −4.00 mA. Listening every 340 ms or every 1.7 s costs the same within 0.1 mA,
   so the 2 mA of a connected link is not the radio events; something stays on while a link exists.
+- **The chip's Wi-Fi function costs nothing with Wi-Fi off** (`probes/wifi-func-ab.sh`, 2026-12-13 19:16–19:46,
+  on the cradle under fake_unplug, S10+ connected). With Wi-Fi off in connman, `wlan0` is only down: the WMT
+  status keeps the Wi-Fi function on (`w:2`) and power save was never set (`mooneye-wifi-on`: "wlan0 not up").
+  Quiet samples (n = 8 each): link up with the Wi-Fi function off (`echo 0 > /dev/wmtWifi`, `w:0`) −4.25 mA (7
+  samples 4, one 6), then Bluetooth powered off too −2.00 mA (all 2). The base phase is void: mce had missed the
+  fake unplug (see "After an unplug at 100%"), so nightstand kept the dim face (−7, −6) until a lift at 19:20,
+  then −4 ×5. The chip's Bluetooth function stays on through `bluetoothctl power off` (`b:2` in every WMT status
+  line), so the link's 2 mA is the chip's connected state, not Bluetooth or Wi-Fi being powered.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
   and back at 07:52:40; mce took it for a charger (`charger_state: off -> on`), turned the screen on for its charger
@@ -871,6 +879,26 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   that run −4.12 ± 0.09 mA (16 samples, 5 min apart; 12.5 s awake in 80 min). A first try (build #37) read the
   charger through `bat_is_charger_exist()` and panicked 1.59 s into boot: that calls a function pointer the MTK
   battery driver sets only when it probes, after the gauge; the watch fell back to the flashed kernel by itself.
+- **After an unplug at 100%, mce kept "charger on" for minutes** (fixed by kernel patch 0014, build #40). Seen
+  when `probes/wifi-func-ab.sh` (2026-12-13 19:16) faked the unplug and the watch suspended at once: mce logged
+  `charger_state: on -> off` only at 19:20:21, after a real unplug. `probes/fu-mce.sh` logs every power supply and
+  mce's view after each 30 s sleep: with build #38 sysfs read `battery` Not charging, `bq27421-0` Discharging,
+  `usb` and `ac` offline within 30 s, but mce kept charger on for 2.5 min. mce learns a value only from a uevent
+  and takes a battery that says "Full" for a connected charger (`battery-udev.c:1713`); the gauge's status follows
+  the charger since patch 0013, but its vendor driver sent a uevent only when the capacity changed, so mce kept
+  the "Full" of the cradle. Patch 0014: `ac` and `usb` list the gauge in `supplied_to`, so the power supply core
+  calls its `external_power_changed()` on every plug and unplug (fake ones too); that runs the gauge update and
+  waits for it while the core's wakeup source holds off suspend; the update sends a uevent when the reported
+  status changes. Same probe with build #40 (RAM boot, 19:57): `charger_state: on -> off` in the same second as
+  the fake unplug, and back on in the same second at its end. On this watch the stale state cost no power (blank
+  inhibit is off, autosuspend on); it made mce's charging state and notification wrong, and my probes' view of
+  the charger.
+- **The dim face stays a while after an unplug: nightstand's delay counts awake time only.** The launcher ends
+  nightstand when mce's charger type goes to none (`MainScreen.qml:316`, which updated at once in both runs), after
+  `/desktop/asteroid/nightstand/delay` (5 s) on a Qt timer, and Qt timers use the monotonic clock, which stops in
+  suspend. With the watch waking briefly every 30 s it took 2 min (19:57:11 → 19:59:16) before the launcher set
+  `use_low_power_mode` false and the face went off. Off the cradle the wakes are the face's own minute redraws, so
+  a few minutes of dim face (about 3 mA) after each unplug. Not changed: a fraction of a mAh per unplug.
 - **A test script must hold a wake lock between samples.** Off the cradle, autosleep freezes any process at the
   next suspend, and with the phone quiet nothing wakes the watch for half an hour: the first touch run spent 2 h
   on 35 min of work, frozen inside `awake.sh` and in `bsleep` (which waits for a wake it doesn't cause). touch-ab.sh
