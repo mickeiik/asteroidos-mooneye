@@ -34,6 +34,7 @@ first, and the integration is chosen afterwards from what actually works.
 | `tools/backup-partitions.sh` | copies every partition except `userdata` to `backup/<date>/`, checked by sha256 |
 | `tools/build-kernel.sh` | builds the kernel (AsteroidOS patches + `kernel-patches/`) into `images/build/boot.img`; RAM-boot it with `fastboot boot` |
 | `kernel-patches/` | our kernel changes, `git format-patch` from `src/kernel-mooneye`; `kernel-patches/debug/` are measurement-only (counters, raw firmware commands), not for a release kernel |
+| `mce-patches/` | our mce changes on top of AsteroidOS's, `git format-patch` from `src/mce-src/mce`; `tools/build-mce-display.sh` builds the display module with them (called by `build-rootfs.sh`) |
 | `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM and stock context files, and the kernel source; not in git |
 
 ## Everyday commands
