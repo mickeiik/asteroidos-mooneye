@@ -46,6 +46,11 @@ for c in "$HERE"/native/bionic/*.c; do
     echo "built $so"
 done
 
+# mce's display module with mce-patches/ (pending ambient mode request leaked a wakelock: some boots never
+# suspended). Sources under src/mce-src, see tools/build-mce-display.sh.
+mkdir -p "$STAGE/usr/lib/mce/modules"
+"$HERE/tools/build-mce-display.sh" "$STAGE/usr/lib/mce/modules/display.so"
+
 # SELinux service contexts from the stock boot ramdisk, from tools/extract-stock-contexts.py.
 if [ -d "$HERE/images/stock-contexts" ]; then
     cp "$HERE"/images/stock-contexts/* "$STAGE/"

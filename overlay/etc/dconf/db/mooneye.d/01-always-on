@@ -1,0 +1,6 @@
+# Always-on display off by default: the screen goes off and tilt-to-wake shows it (target: a week per charge). The
+# launcher applies this Settings preference to mce's use_low_power_mode at boot and whenever nightstand mode ends,
+# so mcetool alone does not keep it off (README, "Why some boots never suspend"). The ambient face costs about
+# 3 mA asleep. A choice made in Settings is stored in the user's database and overrides this.
+[org/asteroidos/settings]
+always-on-display=false

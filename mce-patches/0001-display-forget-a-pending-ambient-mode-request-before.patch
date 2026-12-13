@@ -1,0 +1,85 @@
+From 9d6d6a402c8bbf16671ab138519c0f5689f01f2b Mon Sep 17 00:00:00 2001
+From: mickeiik <mooneye@localhost>
+Date: Sun, 13 Dec 2026 18:01:28 +0100
+Subject: [PATCH] display: forget a pending ambient mode request before sending
+ a new one
+
+compositor_stm_send_lpm_request() stored the new pending call over the
+previous one without cancelling it. The call waits without timeout and
+mce blocks suspend while a call object exists, so two requests in quick
+succession (the launcher applying the always-on setting while the
+compositor starts) leaked a wakelock and the device never suspended
+until mce was restarted. Cancel and release the previous request first,
+as is done for the compositor ctrl request, and drop it when the
+compositor goes away.
+---
+ modules/display.c | 26 ++++++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/modules/display.c b/modules/display.c
+index 3a5b1e1..eeea207 100644
+--- a/modules/display.c
++++ b/modules/display.c
+@@ -712,6 +712,7 @@ static void                 compositor_stm_forget_pid_query  (compositor_stm_t *
+ static void                 compositor_stm_pid_query_cb      (DBusPendingCall *pc, void *aptr);
+ 
+ static void                 compositor_stm_send_lpm_request (compositor_stm_t *self);
++static void                 compositor_stm_forget_lpm_request(compositor_stm_t *self);
+ static void                 compositor_stm_lpm_request_cb   (DBusPendingCall *pc, void *aptr);
+ 
+ static void                 compositor_stm_send_ctrl_request (compositor_stm_t *self);
+@@ -6476,12 +6477,35 @@ EXIT:
+     return;
+ }
+ 
++/** Abandon pending compositor ambient mode request
++ *
++ * The request waits without timeout, and mce blocks suspend while any
++ * method call is pending (the wakelock is released when the pending call
++ * object is freed). Overwriting csi_lpm_request_pc with a new request
++ * leaked the previous call object and with it a wakelock: the device then
++ * never suspended until mce was restarted.
++ */
++static void
++compositor_stm_forget_lpm_request(compositor_stm_t *self)
++{
++    if( self->csi_lpm_request_pc ) {
++        mce_log(LL_NOTICE, "forget lpm request");
++
++        dbus_pending_call_cancel(self->csi_lpm_request_pc);
++        dbus_pending_call_unref(self->csi_lpm_request_pc),
++            self->csi_lpm_request_pc = 0;
++    }
++}
++
+ static void
+ compositor_stm_send_lpm_request(compositor_stm_t *self)
+ {
+     mce_log(LL_DEBUG, "compositor_stm_send_lpm_request");
+     dbus_bool_t dta = mdy_use_low_power_mode;
+ 
++    /* Only the latest setting matters */
++    compositor_stm_forget_lpm_request(self);
++
+     bool ack = dbus_send_ex2(COMPOSITOR_SERVICE,
+                              COMPOSITOR_PATH,
+                              COMPOSITOR_IFACE,
+@@ -7106,6 +7130,7 @@ compositor_stm_enter_state(compositor_stm_t *self)
+         compositor_stm_cancel_killer(self);
+         compositor_stm_forget_ctrl_request(self);
+         compositor_stm_forget_pid_query(self);
++        compositor_stm_forget_lpm_request(self);
+ 
+         // deactivate all led patterns
+         for( compositor_led_t led = 0; led < COMPOSITOR_LED_NUMOF; ++led )
+@@ -7117,6 +7142,7 @@ compositor_stm_enter_state(compositor_stm_t *self)
+ 
+     case COMPOSITOR_STATE_STOPPED:
+         compositor_stm_forget_pid_query(self);
++        compositor_stm_forget_lpm_request(self);
+         compositor_stm_cancel_killer(self);
+         compositor_stm_cancel_panic(self);
+         // leave via compositor_stm_set_service_owner()
+-- 
+2.56.1
+
