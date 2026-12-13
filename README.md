@@ -878,6 +878,21 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   it, before currlog had armed its alarm, and slept 30 min until an unrelated RTC wake (blelat-ab.sh lat4-2 started
   31 min late). currlog with `CURRLOG_RELEASE=name` now drops the caller's lock itself once its alarm is armed; all
   probes use it.
+- **The sleep controller sees no request from the combo chip, link or not** (`probes/spm-bt.sh`, debug build #39
+  from RAM, 2026-12-13 10:40–11:13, on the cradle under fake_unplug; kernel branch `mooneye-debug-spm` prints the
+  PCM registers before each sleep and after each wake). Phases of 8 samples, 60 s apart: link up −7.12 mA (see
+  below), Bluetooth powered off −2.00 mA (every sample 2), link up again −4.00 mA (every sample 4): the 2 mA of the
+  link again. Every one of the 31 sleeps showed the same registers: before sleep R13 `e9100009`, after wake R13
+  `e8120009`, event status `90100000`, wake source only the alarm (`0x20`). R13 bit 2 (`R13_CONN_APSRC_REQ`) and bit
+  11 (`R13_CONN_STATE`) were clear in all phases. These registers are a snapshot at the edges of a sleep, so a
+  clock request from the chip between them is not ruled out; the link's 2 mA is still unexplained.
+- **The ambient face costs about 3 mA asleep, and it outlives nightstand mode** (same run). The first link-up phase
+  read −7 mA in all 8 samples. The panel had gone into ambient mode at 10:38:02 while on the cradle (nightstand
+  sets always-on while charging); at 10:40:37 the fake unplug made the launcher set `use_low_power_mode` false, but
+  the display stayed in ambient mode (`is_ambient_mode` 1 in the touch driver) until it woke at 10:50:35. Link
+  parameters were the same in both link-up phases (phone log: interval 54, latency 4). So taking the watch off the
+  charger leaves the dim face on until something wakes the screen; mce (or AsteroidOS's patch) does not leave the
+  ambient state when the setting turns off. Not fixed yet (needs the same mce rebuild as the next point).
 - **Why some boots never suspend, and why the always-on face kept coming back** (2026-12-13). A RAM boot of build
   #34 never suspended (mce held `mce_mux` from boot on), and neither did a RAM boot of debug build #39: mce still
   held two locks, `dbus_call_51` and `dbus_call_52`, both "set ambient mode" requests to the compositor sent within
