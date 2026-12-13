@@ -12,7 +12,7 @@
  * own alarm, and the 1 s window read then shows the watch awake because of the sampling. Those samples are left
  * out of the clean mean. The last lines have the means and their standard errors.
  *
- * Build: arm-linux-gnueabihf-gcc -O2 -static -o currlog currlog.c
+ * Build: mise exec -- zig cc -target arm-linux-musleabihf -mcpu=cortex_a7 -O2 -s -static -o currlog currlog.c -lm
  * Run as root:  currlog INTERVAL_S COUNT > log   (e.g. systemd-run --unit=currlog currlog 20 45 ...)
  */
 #include <errno.h>
@@ -91,6 +91,19 @@ int main(int argc, char **argv)
 	    timerfd_settime(tfd, 0, &its, NULL) < 0) {
 		fprintf(stderr, "currlog: %s (needs root: CAP_WAKE_ALARM, CAP_BLOCK_SUSPEND)\n", strerror(errno));
 		return 1;
+	}
+	/*
+	 * CURRLOG_RELEASE=name: release the caller's kernel wake lock of that name now that the alarm is armed. A
+	 * script that released its lock itself before starting currlog could be suspended in between, before any
+	 * alarm existed, and then slept until some unrelated wake (30 min on 2026-12-13, blelat-ab.sh lat4-2).
+	 */
+	if (getenv("CURRLOG_RELEASE")) {
+		FILE *w = fopen("/sys/power/wake_unlock", "w");
+
+		if (w) {
+			fputs(getenv("CURRLOG_RELEASE"), w);
+			fclose(w);
+		}
 	}
 	printf("# boottime_s awake_s current_mA voltage_mV charge_mAh suspends [hold]\n");
 	while (n < count) {

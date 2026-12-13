@@ -1,0 +1,55 @@
+From 3ea291541722dbdc7c5aed2beeafc0f88b33d6eb Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 09:41:30 +0100
+Subject: [PATCH] bq27xxx: report Discharging when no charger is present
+
+The vendor status code reported Charging whenever the bq27421's DSG flag
+was clear. The gauge clears it at the few mA of a sleeping watch, so
+after a long sleep without a charger the battery read Charging, and mce
+reported a charger and lit the screen (2026-12-13 07:52, build #35).
+
+Without a charger the battery can only discharge: use the MTK battery
+thread's BMT_status.charger_exist (which follows fake_unplug too), and
+log when the gauge's DSG flag changes while it overrides it.
+bat_is_charger_exist() is not usable here: it calls a function pointer
+that is NULL until the MTK battery driver probes, and the gauge reports
+its status earlier at boot (build #37 panicked at 1.59 s).
+---
+ drivers/power/bq27xxx_battery.c | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/bq27xxx_battery.c b/drivers/power/bq27xxx_battery.c
+index 01422a19..2924171d 100644
+--- a/drivers/power/bq27xxx_battery.c
++++ b/drivers/power/bq27xxx_battery.c
+@@ -1428,9 +1428,26 @@ static int bq27xxx_battery_status(struct bq27xxx_device_info *di,
+ 	} else {
+ 		struct bq27xxx_reg_cache cache = {0, };
+ 		bool has_singe_flag = di->chip == BQ27000 || di->chip == BQ27010;
++		static bool relaxed_logged;
++		bool relaxed;
+ 
+ 		cache.flags = bq27xxx_read(di, BQ27XXX_REG_FLAGS, has_singe_flag);
+-		if ((cache.flags & BQ27XXX_FLAG_FC) && BMT_status.charger_exist)
++		/*
++		 * Without a charger the battery can only discharge. The gauge's DSG flag is not a
++		 * charger flag: it can be clear at the few mA of a sleeping watch, and reading that
++		 * as "Charging" made mce report a charger and light the screen (2026-12-13).
++		 * BMT_status.charger_exist is kept by the MTK battery thread (fake_unplug included);
++		 * bat_is_charger_exist() is not usable here: before that driver probes, it calls a
++		 * NULL function pointer, and the gauge reports its status earlier at boot.
++		 */
++		relaxed = !(cache.flags & BQ27XXX_FLAG_DSC);
++		if (!BMT_status.charger_exist) {
++			status = POWER_SUPPLY_STATUS_DISCHARGING;
++			if (relaxed != relaxed_logged)
++				dev_info(di->dev, "no charger, DSG %s (flags 0x%04x): Discharging\n",
++					 relaxed ? "clear" : "set", cache.flags);
++			relaxed_logged = relaxed;
++		} else if (cache.flags & BQ27XXX_FLAG_FC)
+ 			status = POWER_SUPPLY_STATUS_FULL;
+ 		else if (cache.flags & BQ27XXX_FLAG_DSC)
+ 			status = POWER_SUPPLY_STATUS_DISCHARGING;
+-- 
+2.56.1
+

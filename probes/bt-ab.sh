@@ -8,10 +8,10 @@
 # Copy awake.sh and currlog to /tmp; run as root with systemd-run.
 D=/home/ceres/standby; L=$D/bt-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
 mkdir -p $D
-export CURRLOG_HOLD=bt-ab-cl
+export CURRLOG_HOLD=bt-ab-cl CURRLOG_RELEASE=bt-ab  # currlog drops our lock once its alarm is armed
 lock() { echo bt-ab > /sys/power/wake_lock; echo bt-ab-cl > /sys/power/wake_unlock 2>/dev/null; }
 unlock() { echo bt-ab > /sys/power/wake_unlock; }
-wait_s() { unlock; /tmp/currlog $1 1 > /dev/null; lock; }
+wait_s() { /tmp/currlog $1 1 > /dev/null; lock; }
 conn() { bluetoothctl info $PHONE | grep -c 'Connected: yes'; }
 dp() { awk -F'[]=,[]' '/^dpidle_cnt/ {s += $4} END {print s}' /sys/power/idle_state; }
 lock
@@ -25,7 +25,7 @@ phase() { # $1 label
 	wait_s 60
 	echo "begin $1 $(date +%T) fu=$(cat $FU) dp=$(dp) conn=$(conn)" \
 		"$(bluetoothctl show | grep -E 'Powered' | tr -d '\t') $(sh /tmp/awake.sh)" >> $L
-	unlock; /tmp/currlog 30 14 > $D/bt-$1.txt; lock
+	/tmp/currlog 30 14 > $D/bt-$1.txt; lock
 	echo "end $1 $(date +%T) fu=$(cat $FU) dp=$(dp) conn=$(conn) $(sh /tmp/awake.sh) wl=$(cat /sys/power/wake_lock)" >> $L
 }
 for r in 1 2; do

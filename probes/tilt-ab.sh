@@ -7,10 +7,10 @@
 # on (as found) and the fake unplug ended. Copy awake.sh and currlog to /tmp; run as root with systemd-run.
 D=/home/ceres/standby; L=$D/tilt-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
 mkdir -p $D
-export CURRLOG_HOLD=tilt-ab-cl
+export CURRLOG_HOLD=tilt-ab-cl CURRLOG_RELEASE=tilt-ab  # currlog drops our lock once its alarm is armed
 lock() { echo tilt-ab > /sys/power/wake_lock; echo tilt-ab-cl > /sys/power/wake_unlock 2>/dev/null; }
 unlock() { echo tilt-ab > /sys/power/wake_unlock; }
-wait_s() { unlock; /tmp/currlog $1 1 > /dev/null; lock; }
+wait_s() { /tmp/currlog $1 1 > /dev/null; lock; }
 dp() { awk -F'[]=,[]' '/^dpidle_cnt/ {s += $4} END {print s}' /sys/power/idle_state; }
 lock
 echo "# armed $(date)" > $L
@@ -24,7 +24,7 @@ phase() { # $1 enabled|disabled, $2 label
 	wait_s 60
 	echo "begin $2 $(date +%T) fu=$(cat $FU) dp=$(dp) phone=$(bluetoothctl info $PHONE | grep -c 'Connected: yes')" \
 		"aod=$(mcetool | grep -c 'Use low power mode: *enabled') $(sh /tmp/awake.sh)" >> $L
-	unlock; /tmp/currlog 30 14 > $D/tilt-$2.txt; lock
+	/tmp/currlog 30 14 > $D/tilt-$2.txt; lock
 	echo "end $2 $(date +%T) fu=$(cat $FU) dp=$(dp) $(sh /tmp/awake.sh) wl=$(cat /sys/power/wake_lock)" >> $L
 }
 for r in 1 2; do

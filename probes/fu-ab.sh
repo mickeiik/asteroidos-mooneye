@@ -7,10 +7,10 @@
 D=/home/ceres/standby; L=$D/fu-ab.txt; P=/sys/class/power_supply; FU=/sys/devices/platform/battery/fake_unplug
 PHONE=<phone-bt-address>
 mkdir -p $D
-export CURRLOG_HOLD=fu-ab-cl
+export CURRLOG_HOLD=fu-ab-cl CURRLOG_RELEASE=fu-ab  # currlog drops our lock once its alarm is armed
 lock() { echo fu-ab > /sys/power/wake_lock; echo fu-ab-cl > /sys/power/wake_unlock 2>/dev/null; }
 unlock() { echo fu-ab > /sys/power/wake_unlock; }
-wait_s() { unlock; /tmp/currlog $1 1 > /dev/null; lock; }
+wait_s() { /tmp/currlog $1 1 > /dev/null; lock; }
 dp() { awk -F'[]=,[]' '/^dpidle_cnt/ {s += $4} END {print s}' /sys/power/idle_state; }
 st() { echo "$1 $(date +%T) fu=$(cat $FU) usb=$(cat $P/usb/online) bat=$(cat $P/battery/status) dp=$(dp)" \
 	"phone=$(bluetoothctl info $PHONE | grep -c 'Connected: yes') $(sh /tmp/awake.sh) wl=$(cat /sys/power/wake_lock)" >> $L; }
@@ -21,7 +21,7 @@ mcetool -n > /dev/null
 echo 540 > $FU
 wait_s 60
 st begin-fake
-unlock; /tmp/currlog 30 14 > $D/fu-ab-fake.txt; lock
+/tmp/currlog 30 14 > $D/fu-ab-fake.txt; lock
 st end-fake
 echo 0 > $FU
 until [ "$(cat $P/usb/online)" = 1 ]; do sleep 1; done
@@ -32,7 +32,7 @@ echo "# lifted $(date +%T)" >> $L
 mcetool -n > /dev/null
 wait_s 60
 st begin-real
-unlock; /tmp/currlog 30 14 > $D/fu-ab-real.txt; lock
+/tmp/currlog 30 14 > $D/fu-ab-real.txt; lock
 st end-real
 echo "# measured, waiting for the cradle $(date +%T)" >> $L
 until [ "$(cat $P/usb/online)" = 1 ]; do sleep 1; done

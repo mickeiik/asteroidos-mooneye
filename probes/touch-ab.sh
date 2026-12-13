@@ -17,10 +17,10 @@ echo "# armed $(date) $(cat $F)" > $L
 # for half an hour. So the script holds the touch-ab wake lock all the time, except while currlog runs: currlog's
 # alarm timer wakes the watch, and with CURRLOG_HOLD it takes a 10 s wake lock before exiting, so the next
 # command runs before the watch can suspend again (bsleep would wait for some other wake).
-export CURRLOG_HOLD=touch-ab-cl
+export CURRLOG_HOLD=touch-ab-cl CURRLOG_RELEASE=touch-ab  # currlog drops our lock once its alarm is armed
 lock() { echo touch-ab > /sys/power/wake_lock; echo touch-ab-cl > /sys/power/wake_unlock 2>/dev/null; }
 unlock() { echo touch-ab > /sys/power/wake_unlock; }
-wait_s() { unlock; /tmp/currlog $1 1 > /dev/null; lock; }
+wait_s() { /tmp/currlog $1 1 > /dev/null; lock; }
 lock
 until bluetoothctl info <old-phone-bt-address> | grep -q "Connected: yes"; do sleep 3; done
 until [ "$(cat $G/status)" = Discharging ]; do sleep 2; done
@@ -31,7 +31,7 @@ phase() { # $1 0|1, $2 label
 	mcetool -U > /dev/null; sleep 2; mcetool -n > /dev/null
 	wait_s 60
 	echo "begin $2 $(date +%T) $(cat $F) aod=$(mcetool | grep -c 'Use low power mode: *enabled') $(sh /tmp/awake.sh)" >> $L
-	unlock; /tmp/currlog 30 14 > $D/touch-$2.txt; lock
+	/tmp/currlog 30 14 > $D/touch-$2.txt; lock
 	echo "end $2 $(date +%T) $(sh /tmp/awake.sh) wl=$(cat /sys/power/wake_lock)" >> $L
 }
 for r in 1 2; do

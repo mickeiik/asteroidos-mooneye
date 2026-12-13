@@ -7,10 +7,10 @@
 D=/home/ceres/standby; L=$D/fu-check.txt; G=/sys/class/power_supply/bq27421-0; P=/sys/class/power_supply
 FU=/sys/devices/platform/battery/fake_unplug
 mkdir -p $D
-export CURRLOG_HOLD=fu-check-cl
+export CURRLOG_HOLD=fu-check-cl CURRLOG_RELEASE=fu-check  # currlog drops our lock once its alarm is armed
 lock() { echo fu-check > /sys/power/wake_lock; echo fu-check-cl > /sys/power/wake_unlock 2>/dev/null; }
 unlock() { echo fu-check > /sys/power/wake_unlock; }
-wait_s() { unlock; /tmp/currlog $1 1 > /dev/null; lock; }
+wait_s() { /tmp/currlog $1 1 > /dev/null; lock; }
 dp() { awk -F'[]=,[]' '/^dpidle_cnt/ {s += $4} END {print s}' /sys/power/idle_state; }
 st() { echo "$1 $(date +%T) fu=$(cat $FU) gauge=$(cat $G/status) I=$(cat $G/current_now) usb=$(cat $P/usb/online)" \
 	"ac=$(cat $P/ac/online) bat=$(cat $P/battery/status) dp=$(dp) $(sh /tmp/awake.sh) wl=$(cat /sys/power/wake_lock)" >> $L; }
@@ -20,7 +20,7 @@ st before
 echo 600 > $FU
 wait_s 30
 st on
-unlock; /tmp/currlog 30 14 > $D/fu-check-currlog.txt; lock
+/tmp/currlog 30 14 > $D/fu-check-currlog.txt; lock
 st after-currlog
 dmesg | grep -E 'fake_unplug|charger NOT exist|charger exist' | tail -n 10 >> $L
 unlock

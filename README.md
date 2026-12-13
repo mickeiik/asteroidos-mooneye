@@ -127,13 +127,13 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   through `sysinit.target.wants` links; on the watch the launcher fix had only been enabled by hand.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09, build #35 since 2026-12-12 afternoon (`tools/build-kernel.sh`):
-  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0012`, no debug patches, same
+- Kernel: `boot` holds our kernel since 2026-12-09, build #38 since 2026-12-13 09:43 (`tools/build-kernel.sh`):
+  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0013`, no debug patches, same
   ramdisk. Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`).
-  Flashed image verified against the partition (sha256 of the first 6979584 bytes); it is the same image that was
-  RAM-booted and tested on the cradle (fake_unplug cycles with suspend, USB back each time). After the real reboot:
-  a 120 s fake_unplug with two suspends, USB back 1 s after the end. Earlier `boot` contents: build #33 (0001–0011)
-  in `backup/2026-12-12-k33/`, build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
+  Flashed image verified against the partition (sha256 of the first 6979584 bytes, `02a88d1c…`); it is the same
+  image that was RAM-booted and tested on the cradle (80 min of fake_unplug, gauge status, see the standby
+  section), and it booted on its own after the flash. Earlier `boot` contents: build #35 (0001–0012, sha256
+  `253fa93e…`) in `backup/2026-12-13-k35/`, build #33 (0001–0011) in `backup/2026-12-12-k33/`, build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
   `backup/2026-12-10-k30/`, build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
   `backup/2026-12-10/`, the nightly's kernel in `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
@@ -849,11 +849,35 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   that agent, removes the old bond on the watch, reconnects Gadgetbridge, reads the code from the agent's output,
   types it on the phone and presses Associer, then stops the agent. Result: `Authenticated=1` in the watch's key
   file, Gadgetbridge "Connecté".
+- **Slave latency does not change the link's cost** (`probes/blelat-ab.sh`, 2026-12-13 06:44–08:08, on the cradle
+  under fake_unplug, S10+ connected, two rounds, relinks by `bluetoothctl disconnect` and Gadgetbridge's reconnect).
+  The phone accepted each request (its log: interval 54 = 67.5 ms, latency 4 or 24, timeout 5 s; after
+  Gadgetbridge's setup burst at interval 39/latency 0 the watch's request comes back within 10 s). Quiet samples
+  (n = 14 each): latency 4 −4.00 and −4.15 mA (round 2: 13 samples, the 14th caught the screen on, see the gauge
+  status point), latency 24 −4.07 and −4.00 mA. Listening every 340 ms or every 1.7 s costs the same within 0.1 mA,
+  so the 2 mA of a connected link is not the radio events; something stays on while a link exists.
+- **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
+  On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
+  and back at 07:52:40; mce took it for a charger (`charger_state: off -> on`), turned the screen on for its charger
+  notification, and the next currlog sample read −13 mA. The kernel saw no charger interrupt. The vendor driver
+  reported Charging whenever the gauge's DSG flag was clear, and the bq27421 clears it at the few mA of a sleeping
+  watch; off the cradle the same would light the screen at random. Patch 0013 reports Discharging whenever the MTK
+  battery driver sees no charger (`BMT_status.charger_exist`, which follows fake_unplug) and logs when DSG changes
+  meanwhile. Checked with `probes/relax-check.sh` (build #38 from RAM, 08:19–09:40, phone connected): DSG was clear
+  11 s into the fake unplug (`no charger, DSG clear (flags 0x0008): Discharging`) and stayed clear the whole 80 min,
+  the status stayed Discharging, and mce changed charger state only at the fake unplug's start and end. Floor in
+  that run −4.12 ± 0.09 mA (16 samples, 5 min apart; 12.5 s awake in 80 min). A first try (build #37) read the
+  charger through `bat_is_charger_exist()` and panicked 1.59 s into boot: that calls a function pointer the MTK
+  battery driver sets only when it probes, after the gauge; the watch fell back to the flashed kernel by itself.
 - **A test script must hold a wake lock between samples.** Off the cradle, autosleep freezes any process at the
   next suspend, and with the phone quiet nothing wakes the watch for half an hour: the first touch run spent 2 h
   on 35 min of work, frozen inside `awake.sh` and in `bsleep` (which waits for a wake it doesn't cause). touch-ab.sh
   now holds its own lock except while currlog samples, and currlog with `CURRLOG_HOLD=name` takes a 10 s wake lock
   before exiting so the script's next command runs.
+  Releasing the lock just before starting currlog still left a gap: on 2026-12-13 07:14:39 the watch suspended in
+  it, before currlog had armed its alarm, and slept 30 min until an unrelated RTC wake (blelat-ab.sh lat4-2 started
+  31 min late). currlog with `CURRLOG_RELEASE=name` now drops the caller's lock itself once its alarm is armed; all
+  probes use it.
 - A RAM boot of build #34 (#33 plus `CONFIG_I2C_CHARDEV`) never suspended: mce held `mce_mux` from boot on (released
   by restarting mce; not seen after a normal boot of #33). And the always-on face (`use_low_power_mode`) came back
   on after being switched off with `mcetool -E disabled`; not yet found what sets it (mce runs with
