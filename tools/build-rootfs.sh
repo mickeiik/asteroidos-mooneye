@@ -51,6 +51,11 @@ done
 mkdir -p "$STAGE/usr/lib/mce/modules"
 "$HERE/tools/build-mce-display.sh" "$STAGE/usr/lib/mce/modules/display.so"
 
+# The compositor's platform plugin with hwc-patches/ (the ambient face stayed on after nightstand mode ended until
+# the next wake). Sources under src/hwc-src, see tools/build-hwc-plugin.sh.
+mkdir -p "$STAGE/usr/lib/plugins/platforms"
+"$HERE/tools/build-hwc-plugin.sh" "$STAGE/usr/lib/plugins/platforms/libhwcomposer.so"
+
 # SELinux service contexts from the stock boot ramdisk, from tools/extract-stock-contexts.py.
 if [ -d "$HERE/images/stock-contexts" ]; then
     cp "$HERE"/images/stock-contexts/* "$STAGE/"

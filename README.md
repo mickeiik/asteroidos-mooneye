@@ -35,6 +35,7 @@ first, and the integration is chosen afterwards from what actually works.
 | `tools/build-kernel.sh` | builds the kernel (AsteroidOS patches + `kernel-patches/`) into `images/build/boot.img`; RAM-boot it with `fastboot boot` |
 | `kernel-patches/` | our kernel changes, `git format-patch` from `src/kernel-mooneye`; `kernel-patches/debug/` are measurement-only (counters, raw firmware commands), not for a release kernel |
 | `mce-patches/` | our mce changes on top of AsteroidOS's, `git format-patch` from `src/mce-src/mce`; `tools/build-mce-display.sh` builds the display module with them (called by `build-rootfs.sh`) |
+| `hwc-patches/` | our changes to the compositor's Qt platform plugin (qt5-qpa-hwcomposer-plugin) on top of AsteroidOS's, `git format-patch` from `src/hwc-src/qpa`; `tools/build-hwc-plugin.sh` builds `libhwcomposer.so` with them (called by `build-rootfs.sh`) |
 | `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM and stock context files, and the kernel source; not in git |
 
 ## Everyday commands
@@ -890,17 +891,30 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
 - **The ambient face costs about 3 mA asleep, and it outlives nightstand mode** (same run). The first link-up phase
   read −7 mA in all 8 samples. The panel had gone into ambient mode at 10:38:02 while on the cradle (nightstand
   sets always-on while charging); at 10:40:37 the fake unplug made the launcher set `use_low_power_mode` false, but
-  the display stayed in ambient mode (`is_ambient_mode` 1 in the touch driver) until it woke at 10:50:35. Link
+  the current stayed at −7 mA until the display woke at 10:50:35. Link
   parameters were the same in both link-up phases (phone log: interval 54, latency 4). So taking the watch off the
   charger leaves the dim face on until something wakes the screen. mce does its part: AsteroidOS's ambient face is
   mce's display state OFF, and on the setting change mce tells the compositor (`setAmbientEnabled`). The panel
   stays lit because the compositor keeps it in `HWC_POWER_MODE_DOZE_SUSPEND`: the kernel's
   `MTKFB_SET_DISPLAY_POWER_MODE` would power it down even while suspended, but at the 10:50:35 wake its always-on
   flag was still 1, so the platform plugin (`/usr/lib/plugins/platforms/libhwcomposer.so`, `ambientModeEnabled()`)
-  did not switch to `HWC_POWER_MODE_OFF` when ambient was disabled. Not fixed: that plugin is Qt/libhybris code.
-  Seen again after the 18:10 reboot with the fixed mce: booted on the cradle (nightstand ambient), then a 3 min
-  fake unplug read −7.0 mA in all 3 samples with 3 suspends; the touch driver's `is_ambient_mode` stayed 1 until the
-  display woke when the fake unplug ended.
+  did not switch to `HWC_POWER_MODE_OFF` when ambient was disabled. Seen again after the 18:10 reboot with the
+  fixed mce: booted on the cradle (nightstand ambient), then a 3 min fake unplug read −7.0 mA in all 3 samples with
+  3 suspends. (The touch driver's `is_ambient_mode` is no evidence either way: its display-mode notifier sets it on
+  doze and only logs on off, `atmel_mxt.c:223`; a "change is_ambient_mode to …" line just marks a power-mode
+  change.) Lipstick's `setAmbientEnabled(false)` (asteroid-launcher 8fd1546, `lipstickcompositor.cpp:638`) calls
+  the plugin's `AmbientDisable` while the display is asleep; the plugin only stored the flag for the next sleep.
+  **Fixed** by `hwc-patches/0001`: the v11 and v20 backends remember whether they put the panel in doze and turn it
+  off when ambient mode is disabled (also initializes `m_ambientMode`, which was left uninitialized). Built by
+  `tools/build-hwc-plugin.sh` (also called by `tools/build-rootfs.sh`): it imports and exports the same symbols as
+  the stock plugin apart from the new override, and every Qt-facing vtable has the stock size. Installed on the
+  watch on 2026-12-13 18:47 (`/usr/lib/plugins/platforms/libhwcomposer.so`, md5 `5c8330bf…`; the stock plugin is
+  kept as `/usr/lib/plugins/libhwcomposer.so.stock`, outside the directory Qt scans). A/B with
+  `probes/ambient-off.sh` (on the cradle, nightstand ambient on, display off, then a 6 min fake unplug, currlog
+  every 60 s, link up): fixed plugin −4.0 mA in all 4 samples with a display power-mode change at the unplug;
+  stock plugin −7, −7, −6, −6 mA (mean −6.5) and no power-mode change until the display woke at the end. Both
+  log about 46 "Swap requested while display is off" warnings at the unplug: lipstick shows its window while the
+  display is off when ambient mode is disabled; the plugin refuses the frames, as before.
 - **Why some boots never suspend, and why the always-on face kept coming back** (2026-12-13). A RAM boot of build
   #34 never suspended (mce held `mce_mux` from boot on), and neither did a RAM boot of debug build #39: mce still
   held two locks, `dbus_call_51` and `dbus_call_52`, both "set ambient mode" requests to the compositor sent within
