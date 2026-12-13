@@ -129,13 +129,13 @@ Booting the stock kernel while AsteroidOS is on `userdata` boot-loops and ends o
   through `sysinit.target.wants` links; on the watch the launcher fix had only been enabled by hand.
 - `firmwared` starts before `android-init` (`firmwared.service.d/mooneye.conf`). It ignores firmware requests made
   before it started; when the combo chip asked for its patch before 13.5 s, Bluetooth failed to power on.
-- Kernel: `boot` holds our kernel since 2026-12-09, build #40 since 2026-12-13 20:02 (`tools/build-kernel.sh`):
-  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0014`, no debug patches, same
+- Kernel: `boot` holds our kernel since 2026-12-09, build #42 since 2026-12-13 22:05 (`tools/build-kernel.sh`):
+  the nightly's kernel source (AsteroidOS patches) plus `kernel-patches/0001`–`0015`, no debug patches, same
   ramdisk. Its source branch is `mooneye-release` in `src/kernel-mooneye` (debug patches on top: `mooneye-debug`).
-  Flashed image verified against the partition (sha256 of the first 6979584 bytes, `98a9e804…`); it is the same
-  image that was RAM-booted and tested on the cradle (`probes/fu-mce.sh`, see the standby section), and it booted
-  on its own after the flash. Earlier `boot` contents: build #38 (0001–0013, sha256 `02a88d1c…`) in
-  `images/build/boot-k38.img`, build #35 (0001–0012, sha256 `253fa93e…`) in `backup/2026-12-13-k35/`, build #33 (0001–0011) in `backup/2026-12-12-k33/`, build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
+  Flashed image verified against the partition (sha256 of the first 6979584 bytes, `f2f5c201…`); it is the same
+  image that was RAM-booted and tested on the cradle (`probes/reask-asleep.sh`, see the standby section), and it
+  booted on its own after the flash. Earlier `boot` contents: build #40 (0001–0014, sha256 `98a9e804…`) in
+  `images/build/boot-k40.img`, build #38 (0001–0013, sha256 `02a88d1c…`) in `images/build/boot-k38.img`, build #35 (0001–0012, sha256 `253fa93e…`) in `backup/2026-12-13-k35/`, build #33 (0001–0011) in `backup/2026-12-12-k33/`, build #31 (0001–0010) in `backup/2026-12-11-k31/`, build #30 (0001–0009) in
   `backup/2026-12-10-k30/`, build #28 (0001–0008) in `backup/2026-12-10-k28/`, build #17 (0001–0006) in
   `backup/2026-12-10/`, the nightly's kernel in `backup/2026-12-09/`.
 - Root directory: `/` on the watch was owned by uid 1000 (`ceres`) with mode 0771; the image has root:root 0755,
@@ -866,6 +866,26 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   fake unplug (see "After an unplug at 100%"), so nightstand kept the dim face (−7, −6) until a lift at 19:20,
   then −4 ×5. The chip's Bluetooth function stays on through `bluetoothctl power off` (`b:2` in every WMT status
   line), so the link's 2 mA is the chip's connected state, not Bluetooth or Wi-Fi being powered.
+- **The link's cost follows the connection interval, and the watch now keeps 400–500 ms** (kernel patch 0015, build
+  #42). The chip listens at every connection event whatever the slave latency, which is why latency 4 and 24 cost the
+  same above; "something stays on while a link exists" was wrong. `probes/interval-ab.sh` with build #41 (2026-12-13
+  21:02–21:40, on the cradle under fake_unplug, S10+ connected, 10 samples per phase, the interval checked in the
+  phone's log): 40–56/latency 4 (the phone picks 67.5 ms) −4.00 mA (all 4), 320–400/ latency 0 (the phone picks 498.75
+  ms) −2.50 and −2.40 mA. So the link costs about 0.4–0.5 mA instead of 2. The second 67.5 ms phase is void: at
+  21:22:52 the controller reported `hci0 hardware error 0x23`, Bluetooth reset and the link was down until 21:26
+  (−12.4 mA, 99 suspends against about 10 in the other phases). Seen once, with no parameter request in the 2 minutes
+  before it; not known whether it is new. Android sets its own values after every connect: 7.5 ms during service
+  discovery, then 48.75 ms latency 0 about 15 s in. Patch 0009 rechecked once, 10 s after link-up, which at 500 ms
+  came before Android's 48.75 ms, so the link stayed there. 0015 adds an `hci_cb` callback for LE Connection Update
+  Complete: when the central sets values outside the device's, L2CAP asks again 10 s later (doubling per request on
+  the link, up to 320 s; a refused request is retried with the same delay). Build #41 ran that delay on a workqueue
+  timer, which waits for the next wakeup: one link stayed at 48.75 ms for about a minute, until the probe woke the
+  watch. #42 runs it on an `ALARM_BOOTTIME` alarm, which wakes the watch, with a 2 s wakeup source (`l2cap_le_param`).
+  `probes/reask-asleep.sh` (#42, 21:47–22:03: drop the link, sleep 5 min on one alarm, three rounds): in both rounds
+  where the phone reconnected within the 5 min, the phone set 48.75 ms about 15 s after connecting and 11 s later the
+  link was at 498.75 ms, with the watch asleep (`l2cap_le_param` active once per round). The phone took 2.5 min to
+  reconnect after each `bluetoothctl disconnect`, and longer than the 5 min in round 3. A notification from
+  Gadgetbridge (156-byte write over a 20-byte MTU) vibrated the watch well under a second after Gadgetbridge sent it.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
   and back at 07:52:40; mce took it for a charger (`charger_state: off -> on`), turned the screen on for its charger

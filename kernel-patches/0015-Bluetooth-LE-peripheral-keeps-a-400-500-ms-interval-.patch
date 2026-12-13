@@ -1,0 +1,304 @@
+From 9217d6a54efc2502ca3b56eb661080a40902c343 Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 22:08:23 +0100
+Subject: [PATCH] Bluetooth: LE peripheral keeps a 400-500 ms interval: ask
+ again whenever the central changes it
+
+As a peripheral the MT6630 listens at every connection event whatever the
+slave latency, so the link costs in proportion to the event rate. Asleep
+on the cradle (fake_unplug) with the S10+ connected, the watch drew
+4.0 mA at 67.5 ms (40-56, latency 4) and 2.4-2.5 mA at 498.75 ms.
+
+Android sets its own values after connecting: 7.5 ms for service
+discovery, then 48.75 ms latency 0 about 15 s in, which came after the
+single recheck of patch 0009 when discovery ran at 500 ms.
+
+- Defaults: interval 320-400 (400-500 ms), latency 0, timeout 5 s.
+- hci_cb gets le_param_cfm, called on LE Connection Update Complete.
+  L2CAP, on a slave link whose new values are not this device's, asks
+  again after 10 s, doubling with each request on the link up to 320 s;
+  a refused request is retried with the same delay. The fixed recheck
+  is gone.
+- The delay runs on an ALARM_BOOTTIME alarm and holds a wakeup source
+  (l2cap_le_param) for 2 s when it fires. With a workqueue timer the
+  request waited for the next wakeup: one link stayed at 48.75 ms for
+  over a minute while the watch slept.
+
+Tested asleep: the phone set 48.75 ms about 15 s after each reconnect,
+the alarm fired 11 s later and the link went back to 498.75 ms.
+Notifications from Gadgetbridge still arrive within a second.
+---
+ include/net/bluetooth/hci_core.h | 14 ++++++
+ include/net/bluetooth/l2cap.h    |  8 ++-
+ net/bluetooth/hci_core.c         | 13 ++---
+ net/bluetooth/hci_event.c        |  1 +
+ net/bluetooth/l2cap_core.c       | 86 ++++++++++++++++++++++++++------
+ 5 files changed, 100 insertions(+), 22 deletions(-)
+
+diff --git a/include/net/bluetooth/hci_core.h b/include/net/bluetooth/hci_core.h
+index 1878d0a9..c400d587 100644
+--- a/include/net/bluetooth/hci_core.h
++++ b/include/net/bluetooth/hci_core.h
+@@ -1179,6 +1179,7 @@ struct hci_cb {
+ 								__u8 encrypt);
+ 	void (*key_change_cfm)	(struct hci_conn *conn, __u8 status);
+ 	void (*role_switch_cfm)	(struct hci_conn *conn, __u8 status, __u8 role);
++	void (*le_param_cfm)	(struct hci_conn *conn);
+ };
+ 
+ static inline void hci_connect_cfm(struct hci_conn *conn, __u8 status)
+@@ -1279,6 +1280,19 @@ static inline void hci_role_switch_cfm(struct hci_conn *conn, __u8 status,
+ 	mutex_unlock(&hci_cb_list_lock);
+ }
+ 
++/* The central changed an LE link's connection parameters (hdev->lock held). */
++static inline void hci_le_param_cfm(struct hci_conn *conn)
++{
++	struct hci_cb *cb;
++
++	mutex_lock(&hci_cb_list_lock);
++	list_for_each_entry(cb, &hci_cb_list, list) {
++		if (cb->le_param_cfm)
++			cb->le_param_cfm(conn);
++	}
++	mutex_unlock(&hci_cb_list_lock);
++}
++
+ static inline bool eir_has_data_type(u8 *data, size_t data_len, u8 type)
+ {
+ 	size_t parsed = 0;
+diff --git a/include/net/bluetooth/l2cap.h b/include/net/bluetooth/l2cap.h
+index 0f1bea34..2cc52a89 100644
+--- a/include/net/bluetooth/l2cap.h
++++ b/include/net/bluetooth/l2cap.h
+@@ -29,6 +29,7 @@
+ 
+ #include <asm/unaligned.h>
+ #include <linux/atomic.h>
++#include <linux/alarmtimer.h>
+ 
+ /* L2CAP defaults */
+ #define L2CAP_DEFAULT_MTU		672
+@@ -52,7 +53,8 @@
+ #define L2CAP_DISC_REJ_TIMEOUT		msecs_to_jiffies(5000)
+ #define L2CAP_ENC_TIMEOUT		msecs_to_jiffies(5000)
+ #define L2CAP_CONN_TIMEOUT		msecs_to_jiffies(40000)
+-#define L2CAP_LE_PARAM_RECHECK		msecs_to_jiffies(10000)
++#define L2CAP_LE_PARAM_DELAY_MS		10000
++#define L2CAP_LE_PARAM_MAX_SHIFT	5
+ #define L2CAP_INFO_TIMEOUT		msecs_to_jiffies(4000)
+ #define L2CAP_MOVE_TIMEOUT		msecs_to_jiffies(4000)
+ #define L2CAP_MOVE_ERTX_TIMEOUT		msecs_to_jiffies(60000)
+@@ -630,7 +632,9 @@ struct l2cap_conn {
+ 	__u8			info_ident;
+ 
+ 	struct delayed_work	info_timer;
+-	struct delayed_work	le_param_work;
++	struct work_struct	le_param_work;
++	struct alarm		le_param_alarm;
++	__u8			le_param_reqs;
+ 
+ 	struct sk_buff		*rx_skb;
+ 	__u32			rx_len;
+diff --git a/net/bluetooth/hci_core.c b/net/bluetooth/hci_core.c
+index bd93f548..6eb84d34 100644
+--- a/net/bluetooth/hci_core.c
++++ b/net/bluetooth/hci_core.c
+@@ -3263,12 +3263,13 @@ struct hci_dev *hci_alloc_dev(void)
+ 	hdev->le_adv_max_interval = 0x0800;
+ 	hdev->le_scan_interval = 0x0060;
+ 	hdev->le_scan_window = 0x0030;
+-	hdev->le_conn_min_interval = 0x0028;
+-	hdev->le_conn_max_interval = 0x0038;
+-	/* Slave latency 4: as a peripheral (a watch) the radio may skip up to 4 connection events when it has nothing
+-	 * to send, so it listens every ~250-350 ms instead of every 50-70 ms; data from the central waits at most that
+-	 * long. The 5 s supervision timeout allows it ((1 + latency) * interval * 2 must stay below it). */
+-	hdev->le_conn_latency = 0x0004;
++	/* 400-500 ms, latency 0. As a peripheral this watch's controller (MT6630) listens at every connection event
++	 * whatever the slave latency, so the link costs in proportion to the event rate: asleep with the phone
++	 * connected the watch draws 4.0 mA at 67.5 ms and 2.4-2.5 mA at 498.75 ms. Data from the central waits at
++	 * most one interval. */
++	hdev->le_conn_min_interval = 0x0140;
++	hdev->le_conn_max_interval = 0x0190;
++	hdev->le_conn_latency = 0x0000;
+ 	hdev->le_supv_timeout = 0x01f4;
+ 	hdev->le_def_tx_len = 0x001b;
+ 	hdev->le_def_tx_time = 0x0148;
+diff --git a/net/bluetooth/hci_event.c b/net/bluetooth/hci_event.c
+index ea15551f..895d2d55 100644
+--- a/net/bluetooth/hci_event.c
++++ b/net/bluetooth/hci_event.c
+@@ -4632,6 +4632,7 @@ static void hci_le_conn_update_complete_evt(struct hci_dev *hdev,
+ 		conn->le_conn_interval = le16_to_cpu(ev->interval);
+ 		conn->le_conn_latency = le16_to_cpu(ev->latency);
+ 		conn->le_supv_timeout = le16_to_cpu(ev->supervision_timeout);
++		hci_le_param_cfm(conn);
+ 	}
+ 
+ 	hci_dev_unlock(hdev);
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+index 86d99a4b..e393ded4 100644
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -32,6 +32,7 @@
+ 
+ #include <linux/debugfs.h>
+ #include <linux/crc16.h>
++#include <linux/device.h>
+ 
+ #include <net/bluetooth/bluetooth.h>
+ #include <net/bluetooth/hci_core.h>
+@@ -1498,19 +1499,74 @@ static void l2cap_le_send_param_req(struct l2cap_conn *conn)
+ 		hdev->le_conn_min_interval, hdev->le_conn_max_interval, hdev->le_conn_latency,
+ 		hdev->le_supv_timeout, conn->hcon->le_conn_interval, conn->hcon->le_conn_latency,
+ 		conn->hcon->le_supv_timeout);
++	if (conn->le_param_reqs < U8_MAX)
++		conn->le_param_reqs++;
+ 	l2cap_send_cmd(conn, l2cap_get_ident(conn), L2CAP_CONN_PARAM_UPDATE_REQ, sizeof(req), &req);
+ }
+ 
+-/* Once, L2CAP_LE_PARAM_RECHECK after the link came up: if the central has since set parameters other than
+- * this device's, ask for them again. The central has the last word; no further requests on this link. */
+-static void l2cap_le_param_recheck(struct work_struct *work)
++static struct wakeup_source *l2cap_le_param_ws;
++
++/* Delay before asking again: 10 s after the first request on the link, doubling with each further request up to
++ * 320 s, so a central that insists on its own values is asked at most every 5 minutes. It runs on an
++ * ALARM_BOOTTIME alarm, so it also passes, and wakes the system, while suspended; a timer would wait for the next
++ * wakeup, which on a watch at rest can be many minutes away, with the link at the central's values meanwhile. */
++static ktime_t l2cap_le_param_delay(struct l2cap_conn *conn)
+ {
+-	struct l2cap_conn *conn = container_of(work, struct l2cap_conn, le_param_work.work);
++	u8 shift = conn->le_param_reqs ? conn->le_param_reqs - 1 : 0;
++
++	return ms_to_ktime((u64)L2CAP_LE_PARAM_DELAY_MS << min_t(u8, shift, L2CAP_LE_PARAM_MAX_SHIFT));
++}
++
++static void l2cap_le_param_work(struct work_struct *work)
++{
++	struct l2cap_conn *conn = container_of(work, struct l2cap_conn, le_param_work);
+ 
+ 	if (l2cap_le_param_wanted(conn->hcon))
+ 		l2cap_le_send_param_req(conn);
+ }
+ 
++/* Alarm context: keep the system awake until the work has sent the request. */
++static enum alarmtimer_restart l2cap_le_param_alarm(struct alarm *alarm, ktime_t now)
++{
++	struct l2cap_conn *conn = container_of(alarm, struct l2cap_conn, le_param_alarm);
++
++	__pm_wakeup_event(l2cap_le_param_ws, 2 * MSEC_PER_SEC);
++	queue_work(conn->hcon->hdev->workqueue, &conn->le_param_work);
++	return ALARMTIMER_NORESTART;
++}
++
++/* LE slave: the central changed the link's parameters. If they are not this device's, ask for them again after a
++ * delay. Centrals set their own values after connecting (Android: 7.5 ms for service discovery, then 48.75 ms
++ * latency 0 once its GATT client is set up, possibly after a single early request was answered), and would
++ * otherwise keep them for the life of the link. Called with hdev->lock held, like l2cap_conn_del(), so
++ * hcon->l2cap_data is either live or NULL. */
++static void l2cap_le_param_cfm(struct hci_conn *hcon)
++{
++	struct l2cap_conn *conn = hcon->l2cap_data;
++
++	if (!conn || hcon->type != LE_LINK || hcon->role != HCI_ROLE_SLAVE)
++		return;
++
++	if (l2cap_le_param_wanted(hcon))
++		alarm_start_relative(&conn->le_param_alarm, l2cap_le_param_delay(conn));
++	else
++		alarm_try_to_cancel(&conn->le_param_alarm);
++}
++
++/* The central refused a request: try again later, with the same backoff. */
++static void l2cap_conn_param_update_rsp(struct l2cap_conn *conn, u16 cmd_len, u8 *data)
++{
++	struct l2cap_conn_param_update_rsp *rsp = (struct l2cap_conn_param_update_rsp *) data;
++	struct hci_conn *hcon = conn->hcon;
++
++	if (cmd_len != sizeof(*rsp) || hcon->role != HCI_ROLE_SLAVE ||
++	    __le16_to_cpu(rsp->result) == L2CAP_CONN_PARAM_ACCEPTED)
++		return;
++
++	BT_INFO("%s: the central refused the connection parameters", hcon->hdev->name);
++	alarm_start_relative(&conn->le_param_alarm, l2cap_le_param_delay(conn));
++}
++
+ static void l2cap_le_conn_ready(struct l2cap_conn *conn)
+ {
+ 	struct hci_conn *hcon = conn->hcon;
+@@ -1526,15 +1582,11 @@ static void l2cap_le_conn_ready(struct l2cap_conn *conn)
+ 
+ 	/* For LE slave connections, make sure the connection parameters
+ 	 * are the ones configured for this device. If not, then trigger
+-	 * the connection update procedure. The central often changes them
+-	 * again once it has set up its side, so check once more later.
++	 * the connection update procedure. Later changes by the central
++	 * are handled by l2cap_le_param_cfm().
+ 	 */
+-	if (hcon->role == HCI_ROLE_SLAVE) {
+-		if (l2cap_le_param_wanted(hcon))
+-			l2cap_le_send_param_req(conn);
+-		queue_delayed_work(hdev->workqueue, &conn->le_param_work,
+-				   L2CAP_LE_PARAM_RECHECK);
+-	}
++	if (hcon->role == HCI_ROLE_SLAVE && l2cap_le_param_wanted(hcon))
++		l2cap_le_send_param_req(conn);
+ }
+ 
+ static void l2cap_conn_ready(struct l2cap_conn *conn)
+@@ -1736,7 +1788,8 @@ static void l2cap_conn_del(struct hci_conn *hcon, int err)
+ 	if (conn->info_state & L2CAP_INFO_FEAT_MASK_REQ_SENT)
+ 		cancel_delayed_work_sync(&conn->info_timer);
+ 
+-	cancel_delayed_work_sync(&conn->le_param_work);
++	alarm_cancel(&conn->le_param_alarm);
++	cancel_work_sync(&conn->le_param_work);
+ 
+ 	hcon->l2cap_data = NULL;
+ 	conn->hchan = NULL;
+@@ -5655,6 +5708,7 @@ static inline int l2cap_le_sig_cmd(struct l2cap_conn *conn,
+ 		break;
+ 
+ 	case L2CAP_CONN_PARAM_UPDATE_RSP:
++		l2cap_conn_param_update_rsp(conn, cmd_len, data);
+ 		break;
+ 
+ 	case L2CAP_LE_CONN_RSP:
+@@ -7054,7 +7108,8 @@ static struct l2cap_conn *l2cap_conn_add(struct hci_conn *hcon)
+ 	INIT_LIST_HEAD(&conn->users);
+ 
+ 	INIT_DELAYED_WORK(&conn->info_timer, l2cap_info_timeout);
+-	INIT_DELAYED_WORK(&conn->le_param_work, l2cap_le_param_recheck);
++	INIT_WORK(&conn->le_param_work, l2cap_le_param_work);
++	alarm_init(&conn->le_param_alarm, ALARM_BOOTTIME, l2cap_le_param_alarm);
+ 
+ 	skb_queue_head_init(&conn->pending_rx);
+ 	INIT_WORK(&conn->pending_rx_work, process_pending_rx);
+@@ -7606,6 +7661,7 @@ static struct hci_cb l2cap_cb = {
+ 	.connect_cfm	= l2cap_connect_cfm,
+ 	.disconn_cfm	= l2cap_disconn_cfm,
+ 	.security_cfm	= l2cap_security_cfm,
++	.le_param_cfm	= l2cap_le_param_cfm,
+ };
+ 
+ static int l2cap_debugfs_show(struct seq_file *f, void *p)
+@@ -7649,6 +7705,7 @@ int __init l2cap_init(void)
+ 	if (err < 0)
+ 		return err;
+ 
++	l2cap_le_param_ws = wakeup_source_register("l2cap_le_param");
+ 	hci_register_cb(&l2cap_cb);
+ 
+ 	if (IS_ERR_OR_NULL(bt_debugfs))
+@@ -7669,6 +7726,7 @@ void l2cap_exit(void)
+ {
+ 	debugfs_remove(l2cap_debugfs);
+ 	hci_unregister_cb(&l2cap_cb);
++	wakeup_source_unregister(l2cap_le_param_ws);
+ 	l2cap_cleanup_sockets();
+ }
+ 
+-- 
+2.56.1
+
