@@ -22,7 +22,7 @@ lock() { echo touch-ab > /sys/power/wake_lock; echo touch-ab-cl > /sys/power/wak
 unlock() { echo touch-ab > /sys/power/wake_unlock; }
 wait_s() { /tmp/currlog $1 1 > /dev/null; lock; }
 lock
-until bluetoothctl info <old-phone-bt-address> | grep -q "Connected: yes"; do sleep 3; done
+until bluetoothctl info <phone-bt-address> | grep -q "Connected: yes"; do sleep 3; done
 until [ "$(cat $G/status)" = Discharging ]; do sleep 2; done
 echo "# off the cradle, phone connected $(date)" >> $L
 wait_s 60
@@ -40,6 +40,6 @@ for r in 1 2; do
 done
 echo 1 > $F
 mcetool -U > /dev/null; sleep 2; mcetool -n > /dev/null
-echo "# end $(date) phone=$(bluetoothctl info <old-phone-bt-address> | grep -c 'Connected: yes')" >> $L
+echo "# end $(date) phone=$(bluetoothctl info <phone-bt-address> | grep -c 'Connected: yes')" >> $L
 unlock
 true
