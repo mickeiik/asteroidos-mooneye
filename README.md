@@ -898,6 +898,9 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   `MTKFB_SET_DISPLAY_POWER_MODE` would power it down even while suspended, but at the 10:50:35 wake its always-on
   flag was still 1, so the platform plugin (`/usr/lib/plugins/platforms/libhwcomposer.so`, `ambientModeEnabled()`)
   did not switch to `HWC_POWER_MODE_OFF` when ambient was disabled. Not fixed: that plugin is Qt/libhybris code.
+  Seen again after the 18:10 reboot with the fixed mce: booted on the cradle (nightstand ambient), then a 3 min
+  fake unplug read −7.0 mA in all 3 samples with 3 suspends; the touch driver's `is_ambient_mode` stayed 1 until the
+  display woke when the fake unplug ended.
 - **Why some boots never suspend, and why the always-on face kept coming back** (2026-12-13). A RAM boot of build
   #34 never suspended (mce held `mce_mux` from boot on), and neither did a RAM boot of debug build #39: mce still
   held two locks, `dbus_call_51` and `dbus_call_52`, both "set ambient mode" requests to the compositor sent within
