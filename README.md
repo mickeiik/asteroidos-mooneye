@@ -822,7 +822,7 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   of each: the second never ran). With `double_click_wake_enable` = 1 (the driver's default; mce's double-tap
   setting does not reach it) the maXTouch is left scanning every 48 ms when the screen goes off (T7 partial deep
   sleep in `mxt_stop`); with 0 it goes to full deep sleep. Quiet samples: on −4.30 ± 0.15 mA (n = 10), off
-  −4.00 mA (n = 12, all 4). Not the bulk of the 4.5 mA.
+  −4.00 mA (n = 12, all 4). Not the bulk of the 4.5 mA. Kept on (2026-12-13): double-tap is a wanted way to wake.
 - **Tilt-to-wake costs about 0.2 mA asleep** (`probes/tilt-ab.sh`, 2026-12-12 evening, on the cradle under
   fake_unplug, S10+ connected, two rounds). With mce's wrist-gesture detection on, the sensor hub keeps watching
   the accelerometer for the gesture. Quiet samples (all 56; about 2.5 s awake per 7-minute phase in both): on
