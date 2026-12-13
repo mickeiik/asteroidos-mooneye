@@ -878,10 +878,27 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   it, before currlog had armed its alarm, and slept 30 min until an unrelated RTC wake (blelat-ab.sh lat4-2 started
   31 min late). currlog with `CURRLOG_RELEASE=name` now drops the caller's lock itself once its alarm is armed; all
   probes use it.
-- A RAM boot of build #34 (#33 plus `CONFIG_I2C_CHARDEV`) never suspended: mce held `mce_mux` from boot on (released
-  by restarting mce; not seen after a normal boot of #33). And the always-on face (`use_low_power_mode`) came back
-  on after being switched off with `mcetool -E disabled`; not yet found what sets it (mce runs with
-  `/etc/systemd/system/mce.service.d/zz-debug-tmp.conf`, debug logging, until it is).
+- **Why some boots never suspend, and why the always-on face kept coming back** (2026-12-13). A RAM boot of build
+  #34 never suspended (mce held `mce_mux` from boot on), and neither did a RAM boot of debug build #39: mce still
+  held two locks, `dbus_call_51` and `dbus_call_52`, both "set ambient mode" requests to the compositor sent within
+  a few ms of each other at 09:46:20. That request comes from AsteroidOS's mce patch 0004
+  (`compositor_stm_send_lpm_request`, meta-asteroid `recipes-nemomobile/mce`): it waits forever
+  (`DBUS_TIMEOUT_INFINITE`) and keeps one pointer, `csi_lpm_request_pc`, which a second request overwrites without
+  cancelling the first. mce holds a wake lock for each pending call until the call object is freed
+  (`mdb_callgate_attach`, mce-dbus.c), so the overwritten call and its lock are never released. Upstream's ctrl
+  request (`display.c:6452`) cancels and unrefs a pending call before sending; the lpm request needs the same. Not
+  fixed yet: rebuilding `/usr/lib/mce/modules/display.so` needs headers not downloaded (mce-dev, usb-moded, ARM glib
+  and dbus).
+  The two requests came from the launcher, and so did the always-on face: AsteroidOS's Settings preference
+  `/org/asteroidos/settings/always-on-display` (dconf, user ceres) was `true`, and the launcher sets mce's
+  `use_low_power_mode` from it at boot and every time nightstand mode ends (`/desktop/asteroid/nightstand`: enabled,
+  brightness 30; while charging it sets always-on at brightness 30, on unplug it restores the preference and
+  brightness 60). `mcetool -E disabled` lasted only until the next boot or unplug. The preference is now `false`
+  (`dconf write /org/asteroidos/settings/always-on-display false`, same as switching it off in Settings); checked
+  with a 20 s fake unplug: on unplug the launcher set `use_low_power_mode` false. Earlier fake-unplug runs started
+  with it true; they still slept normally because nothing turned the display on. After a reboot of #38 with the new
+  preference: one ambient-mode request at boot, no lock left held. mce still runs with
+  `/etc/systemd/system/mce.service.d/zz-debug-tmp.conf` (debug logging); remove it once the mce fix is in.
 
 ### Measuring on the cradle: fake_unplug (2026-12-12)
 
