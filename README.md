@@ -938,7 +938,14 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   `probes/sensorlogd-wake.sh`
   (15:13–15:28, not worn, intervals 2 min, under fake_unplug): 12 suspends; steps recorded every 133 s and five
   heart-rate recordings, each "no heartrate reading accurate enough within 30000 ms, not recording", then the hub
-  showed heart rate off (`0x8008000`) with the step counter on (build before the review changes). A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
+  showed heart rate off (`0x8008000`) with the step counter on (build before the review changes).
+  `probes/sensorlogd-cost.sh` (15:29–16:52, same build, defaults: 10 min intervals, timeout 30 s; not worn, on the
+  cradle under fake_unplug, S10+ connected): off −2.48 ± 0.11 mA (11 s awake of 1181 s), sensorlogd −3.28 ± 0.45 mA
+  (138 s awake of 2382 s; four heart-rate recordings, each given up after 30 s), off −2.30 ± 0.07 mA (7 s awake).
+  Off the wrist it costs about 0.9 mA (the feed's build: 6.8 mA), nearly all of it the 30 s each recording keeps
+  the sensor on and the watch awake. Worn, the sensor sent an event about every 1.5 s (2026-12-07); off the skin
+  it sends none, so a recording could give up after a few seconds without any event (how soon the first one comes
+  when worn is not measured yet). A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
   took 30 min, and charging came back during round 2.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
