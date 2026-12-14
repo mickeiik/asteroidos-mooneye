@@ -7,9 +7,10 @@
 #   sensorlogd/     git clone of https://github.com/AsteroidOS/asteroid-sensorlogd
 #   dl/x/           the nightly feed's qtbase-dev 6.11.3-r0, qtsensors-dev 6.11.3-r0 (with AsteroidOS's QHrmSensor
 #                   and QStepCounterSensor) and mlite-dev +git0+387404e357-r1 (armv7vehf-neon), unpacked; the
-#                   watch has the same versions
+#                   watch has the same versions; libkeepalive-dev +git0+c38d05b5eb-r1 for branches that use
+#                   BackgroundActivity (same version as the watch's libkeepalive1)
 #   watch/lib/      copied from the watch's /usr/lib (linked against): libQt6Core.so.6 libQt6DBus.so.6
-#                   libQt6Sensors.so.6 libmlite6.so.0
+#                   libQt6Sensors.so.6 libmlite6.so.0 libkeepalive.so.1
 #   watch/sensorlogd.feed   the feed's binary (0.91+git0+bdc9f0bb0f-r1), to compare against
 # moc from src/hwc-src/dl/tools (Debian qt6-base-dev-tools 6.11.2; moc's output format is the same in 6.11.x) and
 # src/toolchain/arm-gnu-toolchain-15.2.rel1 (GCC 15 like the image's libstdc++).
@@ -57,7 +58,7 @@ done
 
 "${T}g++" -no-pie -s -o "$OUT" $OBJS -Wl,-O1 -Wl,--hash-style=gnu -Wl,--as-needed -Wl,-z,relro,-z,now \
   -Wl,--dynamic-linker=/usr/lib/ld-linux-armhf.so.3 \
-  "$W/libQt6DBus.so.6" "$W/libQt6Sensors.so.6" "$W/libmlite6.so.0" "$W/libQt6Core.so.6" -Wl,--allow-shlib-undefined
+  "$W/libkeepalive.so.1" "$W/libQt6DBus.so.6" "$W/libQt6Sensors.so.6" "$W/libmlite6.so.0" "$W/libQt6Core.so.6" -Wl,--allow-shlib-undefined
 chmod 0755 "$OUT"
 
 if [ "$(git -C "$S" rev-parse HEAD)" = "$FEED_COMMIT" ]; then
