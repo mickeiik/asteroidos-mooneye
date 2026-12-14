@@ -947,7 +947,15 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   it sends none, so a recording could give up after a few seconds without any event (how soon the first one comes
   when worn is not measured yet). The build after the review (`sensorlogd-wake.sh` again, 16:54–17:09): heart rate and steps
   recorded within 50 ms of each other at each of seven wakeups, every 133–134 s, all from the RTC (one wakeup per
-  cycle); every heart-rate recording given up after 30 s. A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
+  cycle); every heart-rate recording given up after 30 s.
+  Worn (`sensorlogd-wake.sh /tmp/sensorlogd-hrka 60000`, intervals 1 min, off the cradle 19:05:03–19:31:13, screen
+  mostly off, a short walk; log kept in `images/build/slgw-worn-out.txt`): 21 heart-rate records in 26 min, 79–97
+  bpm and one 140 during the walk (19:16:10, accuracy medium), one recording given up (19:14:45, readings of
+  accuracy low only, while walking); 120 steps, counted 19:14–19:18 and recorded each minute. Recordings started
+  by wakeups with the screen off got readings. The first heart-rate event came 7.1–8.6 s after the start in 16 of
+  20 recordings, 10.6–12.2 s in 3, 19.4 s once (walking); the record was made at the first event when its accuracy
+  was medium or high, else 3.5 s later. So worn, a recording keeps the sensor on and the watch awake about 7–12 s;
+  a cut-off for "no event at all" would need about 20 s, little below the 30 s timeout. A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
   took 30 min, and charging came back during round 2.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
@@ -1099,7 +1107,7 @@ watch lifted off and put back by hand.
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save on (as stock) since the firmware fix; without it the watch drew 60 mA vs about 6 mA with Wi-Fi off, see "Battery drain" |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
-| Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them. asteroid-sensorlogd turns both on through sensorfw; its heart-rate sampling costs 6.8 mA and never stops off the wrist (masked) |
+| Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them. asteroid-sensorlogd from the feed records them but its heart-rate sampling never stops off the wrist (6.8 mA; masked). Our sensorlogd branch (`sensorlogd-patches/`) records both worn, through suspend (not in the image) |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
 | Light sensor, NFC | missing | **not present**: no such sensor in the HAL, no NFC device or driver |
 

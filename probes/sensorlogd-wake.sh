@@ -7,15 +7,16 @@
 # in the unit slg-wake with timestamps in /tmp/slgw-out.txt (standby/ is root's). A wake lock is held only until it has
 # started. Every 20 s while the watch is awake, the hub's enabled list goes to slgw-hub.txt (bit 4 heart rate, 15
 # step counter). Stop with: systemctl stop slg-wake slg-hub; then put back slgw-conf.orig.
-# Usage (root, systemd-run): sensorlogd-wake.sh /tmp/sensorlogd-hrka
+# Usage (root, systemd-run): sensorlogd-wake.sh /tmp/sensorlogd-hrka [INTERVAL_MS=120000]
 BIN=${1:-/tmp/sensorlogd-hrka}
+IV=${2:-120000}
 D=/home/ceres/standby
 CONF=/home/ceres/.config/asteroid/sensorlogd.conf
 E=/sys/devices/virtual/cywee_sensorhub/sensor_hub/enable
 mkdir -p $D
 echo slgw > /sys/power/wake_lock
 [ -f $D/slgw-conf.orig ] || cp $CONF $D/slgw-conf.orig
-{ cat $D/slgw-conf.orig; printf '\n[heartrateSensor]\ninterval=120000\n\n[stepCounter]\ninterval=120000\n\n[barometer]\nenabled=false\n'; } > $CONF
+{ cat $D/slgw-conf.orig; printf '\n[heartrateSensor]\ninterval=%s\n\n[stepCounter]\ninterval=%s\n\n[barometer]\nenabled=false\n' $IV $IV; } > $CONF
 chown ceres:ceres $CONF
 echo 900 > /sys/devices/platform/battery/fake_unplug
 systemd-run --unit=slg-hub -q sh -c "while true; do echo \"\$(date +%T) \$(cat $E)\"; sleep 20; done > $D/slgw-hub.txt"
