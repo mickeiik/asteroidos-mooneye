@@ -8,7 +8,7 @@
 # three times. The phone's log (onConnectionUpdated, recorded on the host) shows when the interval came back; the
 # kernel log has the watch's requests and any controller hardware error (reask-dmesg.txt). Wakeups per round are
 # in reask-log.txt. Run as root with systemd-run.
-D=/home/ceres/standby; L=$D/reask-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
+D=/home/ceres/standby; L=$D/reask-log.txt; FU=/sys/devices/platform/battery/fake_unplug; . /home/ceres/.config/mooneye-probes.env
 mkdir -p $D
 export CURRLOG_HOLD=reask-cl CURRLOG_RELEASE=reask  # currlog drops our lock once its alarm is armed
 lock() { echo reask > /sys/power/wake_lock; echo reask-cl > /sys/power/wake_unlock 2>/dev/null; }

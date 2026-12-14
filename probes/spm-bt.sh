@@ -5,7 +5,7 @@
 # Phases (currlog every 60 s, 8 samples each): conn1 (link up), off (bluetoothctl power off: keeps the bond),
 # conn2 (power on, Gadgetbridge reconnects). Phase markers go to the kernel log. Output: /home/ceres/standby/spm-*.
 # Run as root with systemd-run.
-D=/home/ceres/standby; L=$D/spm-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
+D=/home/ceres/standby; L=$D/spm-log.txt; FU=/sys/devices/platform/battery/fake_unplug; . /home/ceres/.config/mooneye-probes.env
 mkdir -p $D
 export CURRLOG_HOLD=spm-cl CURRLOG_RELEASE=spm  # currlog drops our lock once its alarm is armed
 lock() { echo spm > /sys/power/wake_lock; echo spm-cl > /sys/power/wake_unlock 2>/dev/null; }

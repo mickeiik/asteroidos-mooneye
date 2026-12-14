@@ -6,7 +6,7 @@
 # reconnect (about 30 s when tried by hand). Each phase settles 60 s, then currlog every 30 s, 14 samples
 # (/home/ceres/standby/bt-<phase>-<round>.txt). Ends with Bluetooth on, the phone unblocked, the fake unplug ended.
 # Copy awake.sh and currlog to /tmp; run as root with systemd-run.
-D=/home/ceres/standby; L=$D/bt-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
+D=/home/ceres/standby; L=$D/bt-log.txt; FU=/sys/devices/platform/battery/fake_unplug; . /home/ceres/.config/mooneye-probes.env
 mkdir -p $D
 export CURRLOG_HOLD=bt-ab-cl CURRLOG_RELEASE=bt-ab  # currlog drops our lock once its alarm is armed
 lock() { echo bt-ab > /sys/power/wake_lock; echo bt-ab-cl > /sys/power/wake_unlock 2>/dev/null; }

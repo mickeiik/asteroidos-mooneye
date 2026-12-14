@@ -16,8 +16,9 @@
 # "ssh watch" working, and the sudo password empty on the watch.
 # Usage: probes/pair-s10.sh
 
-PHONE=<phone-bt-address>
-WATCH=<watch-bt-address>
+. "$(dirname "$0")/../local/devices.env"  # PHONE_BT, WATCH_BT: kept out of git
+PHONE=$PHONE_BT
+WATCH=$WATCH_BT
 GB=nodomain.freeyourgadget.gadgetbridge/.activities.ControlCenterv2
 w() { ssh watch "$@"; }
 sudo_w() { ssh watch "echo | sudo -S -p '' $*"; }

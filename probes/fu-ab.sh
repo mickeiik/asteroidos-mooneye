@@ -5,7 +5,7 @@
 # to be lifted off the cradle, settles 60 s, the same currlog. Then waits for it to be back on the cradle. Logs the
 # deep idle count, suspends and awake time per phase (/home/ceres/standby/fu-ab*.txt). Run as root with systemd-run.
 D=/home/ceres/standby; L=$D/fu-ab.txt; P=/sys/class/power_supply; FU=/sys/devices/platform/battery/fake_unplug
-PHONE=<phone-bt-address>
+. /home/ceres/.config/mooneye-probes.env
 mkdir -p $D
 export CURRLOG_HOLD=fu-ab-cl CURRLOG_RELEASE=fu-ab  # currlog drops our lock once its alarm is armed
 lock() { echo fu-ab > /sys/power/wake_lock; echo fu-ab-cl > /sys/power/wake_unlock 2>/dev/null; }

@@ -9,6 +9,7 @@
 # each phase settles 60 s, then currlog every 30 s, 14 samples (/home/ceres/standby/touch-<phase>-<round>.txt).
 # Ends with the gesture back on (as found). Copy to /tmp on the watch with awake.sh and currlog; run as root
 # (systemd-run).
+. /home/ceres/.config/mooneye-probes.env  # PHONE=<phone-bt-address>, kept out of git
 D=/home/ceres/standby; G=/sys/class/power_supply/bq27421-0
 F=/sys/devices/platform/mt-i2c.0/i2c-0/0-004a/double_click_wake_enable
 mkdir -p $D; L=$D/touch-log.txt
@@ -22,7 +23,7 @@ lock() { echo touch-ab > /sys/power/wake_lock; echo touch-ab-cl > /sys/power/wak
 unlock() { echo touch-ab > /sys/power/wake_unlock; }
 wait_s() { /tmp/currlog $1 1 > /dev/null; lock; }
 lock
-until bluetoothctl info <phone-bt-address> | grep -q "Connected: yes"; do sleep 3; done
+until bluetoothctl info $PHONE | grep -q "Connected: yes"; do sleep 3; done
 until [ "$(cat $G/status)" = Discharging ]; do sleep 2; done
 echo "# off the cradle, phone connected $(date)" >> $L
 wait_s 60
@@ -40,6 +41,6 @@ for r in 1 2; do
 done
 echo 1 > $F
 mcetool -U > /dev/null; sleep 2; mcetool -n > /dev/null
-echo "# end $(date) phone=$(bluetoothctl info <phone-bt-address> | grep -c 'Connected: yes')" >> $L
+echo "# end $(date) phone=$(bluetoothctl info $PHONE | grep -c 'Connected: yes')" >> $L
 unlock
 true

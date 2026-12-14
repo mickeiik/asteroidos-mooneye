@@ -10,7 +10,7 @@
 # (/home/ceres/standby/ival-<phase>.txt). Ends with the kernel's defaults (patch 0015: 320-400, latency 0). The
 # link's actual parameters are in the phone's log (onConnectionUpdated); the watch's requests ("asking for") are
 # copied from the kernel log to ival-dmesg.txt. Run as root with systemd-run.
-D=/home/ceres/standby; L=$D/ival-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
+D=/home/ceres/standby; L=$D/ival-log.txt; FU=/sys/devices/platform/battery/fake_unplug; . /home/ceres/.config/mooneye-probes.env
 H=/sys/kernel/debug/bluetooth/hci0
 mkdir -p $D
 export CURRLOG_HOLD=ival-cl CURRLOG_RELEASE=ival  # currlog drops our lock once its alarm is armed

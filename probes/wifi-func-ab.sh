@@ -9,7 +9,7 @@
 #   btoff  Wi-Fi function off, Bluetooth powered off (bluetoothctl power off: keeps the bond)
 # then Bluetooth back on, Wi-Fi function back on (echo 1), WMT status lines of the run.
 # Output: /home/ceres/standby/wf-*. Run as root with systemd-run.
-D=/home/ceres/standby; L=$D/wf-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
+D=/home/ceres/standby; L=$D/wf-log.txt; FU=/sys/devices/platform/battery/fake_unplug; . /home/ceres/.config/mooneye-probes.env
 mkdir -p $D
 export CURRLOG_HOLD=wf-cl CURRLOG_RELEASE=wf  # currlog drops our lock once its alarm is armed
 lock() { echo wf > /sys/power/wake_lock; echo wf-cl > /sys/power/wake_unlock 2>/dev/null; }

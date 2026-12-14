@@ -7,7 +7,7 @@
 # Then 60 s settle and currlog every 30 s, 14 samples (/home/ceres/standby/blelat-<phase>.txt). Two rounds of
 # latency 4 (as now), latency 24. Ends with 4.
 # The link's actual parameters are in the phone's log (onConnectionUpdated). Run as root with systemd-run.
-D=/home/ceres/standby; L=$D/blelat-log.txt; FU=/sys/devices/platform/battery/fake_unplug; PHONE=<phone-bt-address>
+D=/home/ceres/standby; L=$D/blelat-log.txt; FU=/sys/devices/platform/battery/fake_unplug; . /home/ceres/.config/mooneye-probes.env
 H=/sys/kernel/debug/bluetooth/hci0
 mkdir -p $D
 export CURRLOG_HOLD=blelat-cl CURRLOG_RELEASE=blelat  # currlog drops our lock once its alarm is armed
