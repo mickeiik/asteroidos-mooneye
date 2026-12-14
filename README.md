@@ -886,6 +886,20 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   link was at 498.75 ms, with the watch asleep (`l2cap_le_param` active once per round). The phone took 2.5 min to
   reconnect after each `bluetoothctl disconnect`, and longer than the 5 min in round 3. A notification from
   Gadgetbridge (156-byte write over a 20-byte MTU) vibrated the watch well under a second after Gadgetbridge sent it.
+- **The heart-rate sensor's rails are not the floor, and must stay on** (`probes/hr-rail-ab.sh`, 2026-12-14
+  10:00–10:26, build #42, on the cradle under fake_unplug, S10+ connected). The sensor hub driver turns on VCN33 (3.3
+  V, through its BT enable bit, "hrsensorcore") and VGP3 (1.8 V, "hrsensorio") in `CWMCU_probe` and never turns them
+  off. With the screen off, the PMIC rails on are VPROC, VSYS, VA, VCN33, VEMC_3V3, VGP3, VIO18, VIO28, VM, VRTC,
+  VTCXO and VUSB (`/sys/devices/platform/mt-pmic/*_STATUS`). Phases of 10 samples: both on −2 to −5 mA (settling to
+  −2/−3), both off (0x416 0x90 → 0x10, 0x50E 0x8000 → 0) −5.1 and −5.2 mA, and on again after the first off −12.0 mA
+  in every sample. Off costs more than on (likely current through the sensor's signal lines into the unpowered chip),
+  and after a power cycle the chip draws about 10 mA until the hub configures it: `probes/hr-reinit.sh` read −14 mA
+  ×6, then activated heart-rate touch (one event, 2.0 = off skin) and heart rate (no events off skin) through the HAL,
+  and read −3/−2 mA ×6. These two PMIC writes are the only ones made so far; all registers were back to their boot
+  values at the end. Also seen overnight (journal, kernel `PM: suspend` UTC stamps; journald stamps kernel lines when
+  it reads them after a wake, so its own times run late): each phone notification was followed by 11.5–17 s awake
+  (screen 6 s, then mce's 5 s keepalive), and from 01:38 to 09:38 the watch was awake 147 s in 51 wakes (0.5 %; 28
+  Bluetooth, 21 RTC). On the cradle the MTK charger driver keeps the watch awake while it tops up (00:39–01:37).
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
   and back at 07:52:40; mce took it for a charger (`charger_state: off -> on`), turned the screen on for its charger
