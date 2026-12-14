@@ -220,7 +220,8 @@ with version 0; sensorfw logs "incorrect event version" for it and drops it. Rea
 `sensorfwd` runs with the hybris adaptors, including step counter and HRM, and the image has QtSensors 6.11 with its
 sensorfw plugin (`/usr/lib/plugins/sensors/libqtsensors_sensorfw.so`) and the QML module. What is missing is an app or
 watchface that reads heart rate or steps; `asteroid-compass` is the only sensor app in the image. `asteroid-health`
-exists on GitHub but is not packaged for mooneye. There is no QML runner in the image to test the chain headless.
+exists on GitHub but is not in the nightly feed; its logger, `asteroid-sensorlogd`, is (installed by hand, see
+"sensorlogd's heart-rate sampling" under Battery drain). There is no QML runner in the image to test the chain headless.
 
 Compass: sensorfw's compass chain plugin (`libcompasschain-qt6.so`) uses classes from four other plugins
 (magcalibrationchain, downsamplefilter, avgaccfilter, declinationfilter) without linking to them, so it failed to
@@ -901,6 +902,23 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   it reads them after a wake, so its own times run late): each phone notification was followed by 11.5–17 s awake
   (screen 6 s, then mce's 5 s keepalive), and from 01:38 to 09:38 the watch was awake 147 s in 51 wakes (0.5 %; 28
   Bluetooth, 21 RTC). On the cradle the MTK charger driver keeps the watch awake while it tops up (00:39–01:37).
+- **sensorlogd's heart-rate sampling costs 6.8 mA, and off the wrist it never stops** (`probes/sensorlogd-ab.sh`,
+  2026-12-14 13:06–13:40, build #42, on the cradle under fake_unplug, S10+ connected). asteroid-sensorlogd
+  0.91+git0+bdc9f0bb0f from the nightly feed (installed with opkg; asteroid-health is not in the feed). Started, it
+  turns on the heart-rate sensor and the step counter (`/sys/devices/virtual/cywee_sensorhub/sensor_hub/enable`: bits
+  4 and 15 next to wrist tilt's 27), and both stay on with the screen off. Phases of 8 samples, two rounds: off
+  −3.14 (still settling after the unplug) and −2.25 mA, heart rate + steps −9.00 and −9.00 mA, steps only (its
+  `heartrateSensor/enabled=false`) −2.38 and −2.12 mA. The step counter costs nothing measurable; the heart-rate
+  sensor costs about 6.8 mA while on, and the watch was awake the same 0.5 % in every phase (no wakeups from it).
+  sensorlogd stops the heart-rate sensor only after a reading of medium or high accuracy; off the skin the sensor
+  sends no events at all (sensorfwd's last reading stays at timestamp 0), so it stays on until the daemon stops. It
+  takes no wake lock and times its samples with QTimer, which does not run while the watch sleeps: worn, the sensor
+  can also be left on across a suspend until the next wakeup. Also seen: about 10 s after sensorlogd starts,
+  sensorfwd drops one session each for heart rate and steps ("Socket connection for session N hasn't been
+  estabilished"), while the hub keeps both sensors on; whether data reaches sensorlogd is not checked yet (needs
+  the watch worn). sensorlogd is masked for the user session (`systemctl --user mask asteroid-sensorlogd`), because
+  the package starts it with the session. A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
+  took 30 min, and charging came back during round 2.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
   and back at 07:52:40; mce took it for a charger (`charger_state: off -> on`), turned the screen on for its charger
@@ -1051,7 +1069,7 @@ watch lifted off and put back by hand.
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save on (as stock) since the firmware fix; without it the watch drew 60 mA vs about 6 mA with Wi-Fi off, see "Battery drain" |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
-| Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them |
+| Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them. asteroid-sensorlogd turns both on through sensorfw; its heart-rate sampling costs 6.8 mA and never stops off the wrist (masked) |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
 | Light sensor, NFC | missing | **not present**: no such sensor in the HAL, no NFC device or driver |
 
