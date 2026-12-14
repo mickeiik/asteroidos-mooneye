@@ -930,10 +930,15 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   lock, which took 15 min of suspends). Local branch `mooneye-hr-keepalive` of asteroid-sensorlogd (on upstream
   master 41be821, not published): a `BackgroundActivity` per sensor replaces the QTimers and keeps the watch awake
   while a recording runs; a heart-rate recording gives up after `heartrateSensor/timeout` ms (default 30000);
-  `resetup()` deletes the plugins it replaces (it made a second set next to the first). `probes/sensorlogd-wake.sh`
+  `resetup()` deletes the plugins it replaces (it made a second set next to the first). An independent review
+  (code only) found no path that leaves the sensor on or the watch awake past the timeout; after it, a deleted
+  plugin stops its activity (deleting one does not end its mce keepalive), a heart-rate recording's next wakeup
+  counts from its start (so it shares the step counter's window instead of drifting up to 42 s a cycle), and
+  intervals under 1 s and timeouts ≤ 0 are raised; the barometer is unchanged (no hardware to test).
+  `probes/sensorlogd-wake.sh`
   (15:13–15:28, not worn, intervals 2 min, under fake_unplug): 12 suspends; steps recorded every 133 s and five
   heart-rate recordings, each "no heartrate reading accurate enough within 30000 ms, not recording", then the hub
-  showed heart rate off (`0x8008000`) with the step counter on. A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
+  showed heart rate off (`0x8008000`) with the step counter on (build before the review changes). A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
   took 30 min, and charging came back during round 2.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging

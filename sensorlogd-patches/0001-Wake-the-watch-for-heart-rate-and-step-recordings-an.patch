@@ -1,14 +1,18 @@
-From ccf921c90b43491fb134988d2c45424c5e28568d Mon Sep 17 00:00:00 2001
+From 5b9ac992a3f216aa89e78dbd29be8aaa6115c765 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 15:30:44 +0100
-Subject: [PATCH] Wake the watch for recordings and give up on heart rate after
- a timeout
+Subject: [PATCH] Wake the watch for heart rate and step recordings, and give
+ up on heart rate after a timeout
 
-The recordings were timed with QTimer, which does not run while the
-watch is suspended, so they only happened when something else woke it.
-A BackgroundActivity (nemo-keepalive, as asteroid-launcher's battery
-notifier uses) now wakes the watch for each one and keeps it awake
-until it ends.
+Heart rate and step recordings were timed with QTimer, which does not
+run while the watch is suspended, so they only happened when something
+else woke it. A BackgroundActivity (nemo-keepalive, as asteroid-
+launcher's battery notifier uses) now wakes the watch for each one and
+keeps it awake until it ends. A heart rate recording's next one is an
+interval after it started, so that both wakeups fall in the same
+window and the system can wake once for them. A recording made on a
+display-on leaves the coming wakeup as it is, so a step recording may
+follow it a few seconds later. The barometer is unchanged.
 
 The heart rate sensor was stopped only after a reading of medium or
 high accuracy. Off the wrist the sensor sends nothing, so it stayed on;
@@ -17,19 +21,23 @@ up after heartrateSensor/timeout ms (default 30000).
 
 resetup() created a second set of plugins next to the first, and
 connected the display signal again; the old plugins kept their sensors
-and timers. setup() now deletes them first, and the D-Bus interface and
-settings are made once.
+and timers. setup() now deletes them first (their activities are
+stopped, which ends a keepalive in progress), and the D-Bus interface
+and settings are made once.
+
+Intervals under a second and timeouts of zero or less are not usable,
+so they are raised to a second and the default.
 ---
  CMakeLists.txt                           |  1 +
  common.h                                 |  4 ++
  daemon/CMakeLists.txt                    |  1 +
- daemon/logger.cpp                        | 31 +++++++++-----
+ daemon/logger.cpp                        | 31 +++++++----
  daemon/logger.h                          |  6 +--
- daemon/sensorPlugins/heartrateSensor.cpp | 54 +++++++++++++++++-------
- daemon/sensorPlugins/heartrateSensor.h   | 10 ++++-
- daemon/sensorPlugins/stepCounter.cpp     | 25 +++++++----
- daemon/sensorPlugins/stepCounter.h       |  4 +-
- 9 files changed, 95 insertions(+), 41 deletions(-)
+ daemon/sensorPlugins/heartrateSensor.cpp | 68 ++++++++++++++++++------
+ daemon/sensorPlugins/heartrateSensor.h   | 14 +++--
+ daemon/sensorPlugins/stepCounter.cpp     | 32 +++++++----
+ daemon/sensorPlugins/stepCounter.h       |  6 ++-
+ 9 files changed, 118 insertions(+), 45 deletions(-)
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 329ed82..60f9b38 100644
@@ -148,18 +156,21 @@ index 69affda..8a4765e 100644
      QSettings *settings;
      bool getDaemonFresh();
 diff --git a/daemon/sensorPlugins/heartrateSensor.cpp b/daemon/sensorPlugins/heartrateSensor.cpp
-index d03703c..40712ff 100644
+index d03703c..1892c73 100644
 --- a/daemon/sensorPlugins/heartrateSensor.cpp
 +++ b/daemon/sensorPlugins/heartrateSensor.cpp
-@@ -20,41 +20,51 @@
+@@ -20,41 +20,60 @@
  
  #include "heartrateSensor.h"
  
 -HeartrateSensorPlugin::HeartrateSensorPlugin(QObject *parent, int initInterval)  :
 +HeartrateSensorPlugin::HeartrateSensorPlugin(QObject *parent, int initInterval, int initTimeout)  :
      QObject(parent){
-     interval = initInterval;
+-    interval = initInterval;
 -
++    interval = qMax(initInterval, 1000);
++    if (initTimeout <= 0)
++        initTimeout = 30000;
      hrmSensor = new QHrmSensor(this);
      connect(hrmSensor,SIGNAL(readingChanged()),this,SLOT(finishRecording()));
 -
@@ -185,6 +196,12 @@ index d03703c..40712ff 100644
      lastRecordTime = QDateTime::currentDateTime();
  }
  
++HeartrateSensorPlugin::~HeartrateSensorPlugin() {
++    // Deleting the activity does not end its keepalive (it would last until mce expires it), so stop it first.
++    activity->stop();
++    hrmSensor->stop();
++}
++
  void HeartrateSensorPlugin::timeUpdate() {
 -    uint elapsed = QDateTime::currentMSecsSinceEpoch() - lastRecordTime.toMSecsSinceEpoch();
 -    qDebug() << "time until next steps recording" << recordIntervalTimer->remainingTime() << " elapsed = " << elapsed << " lastRecordTime " << lastRecordTime.toMSecsSinceEpoch();
@@ -209,6 +226,7 @@ index d03703c..40712ff 100644
 +void HeartrateSensorPlugin::startRecording() {
      qDebug() << "heartrate interval recording";
 -    recordIntervalTimer->start(interval);
++    recordingTime.start();
      hrmSensor->start();
 +    timeoutTimer->start();
  }
@@ -219,7 +237,7 @@ index d03703c..40712ff 100644
      qDebug() << "bpm update received";
      int bpm = hrmSensor->reading()->bpm();
      qDebug() << QDateTime::currentDateTime().toString("hh:mm:ss") << " : " << bpm << hrmSensor->status() << hrmSensor->isActive();
-@@ -63,5 +73,17 @@ void HeartrateSensorPlugin::finishRecording() {
+@@ -63,5 +82,20 @@ void HeartrateSensorPlugin::finishRecording() {
          return;
      }
      fileAddRecord(sensorPathPrefix,QString::number(bpm));
@@ -235,14 +253,20 @@ index d03703c..40712ff 100644
 +    timeoutTimer->stop();
      hrmSensor->stop();
 +    lastRecordTime = QDateTime::currentDateTime();
-+    activity->wait();
++    // The next recording is an interval after this one started, not after it ended, so that its wakeup stays in
++    // the same window as the step counter's and the system can wake once for both.
++    int next = qMax(1, int((interval - recordingTime.elapsed()) / 1000));
++    activity->wait(next, next + WAKEUP_SLACK);
  }
 diff --git a/daemon/sensorPlugins/heartrateSensor.h b/daemon/sensorPlugins/heartrateSensor.h
-index 7788d7e..9ff991a 100644
+index 7788d7e..0b1fdd3 100644
 --- a/daemon/sensorPlugins/heartrateSensor.h
 +++ b/daemon/sensorPlugins/heartrateSensor.h
-@@ -17,12 +17,13 @@
+@@ -15,15 +15,17 @@
+ #include <QDateTime>
+ #include <QDBusInterface>
  #include <QTimer>
++#include <QElapsedTimer>
  
  #include <QtSensors/QHrmSensor>
 +#include <keepalive/backgroundactivity.h>
@@ -252,11 +276,13 @@ index 7788d7e..9ff991a 100644
      Q_OBJECT
  public:
 -    explicit HeartrateSensorPlugin(QObject *parent = 0, int initInterval = 600000);
+-    virtual ~HeartrateSensorPlugin() {};
 +    explicit HeartrateSensorPlugin(QObject *parent = 0, int initInterval = 600000, int initTimeout = 30000);
-     virtual ~HeartrateSensorPlugin() {};
++    virtual ~HeartrateSensorPlugin();
  
      void timeUpdate();
-@@ -31,12 +32,17 @@ public slots:
+ 
+@@ -31,12 +33,18 @@ public slots:
      void triggerRecording();
  
  private slots:
@@ -268,6 +294,7 @@ index 7788d7e..9ff991a 100644
 +    void endRecording();
 +
      QDateTime lastRecordTime;
++    QElapsedTimer recordingTime;
      int interval;
 -    QTimer *recordIntervalTimer;
 +    QTimer *timeoutTimer;
@@ -276,10 +303,17 @@ index 7788d7e..9ff991a 100644
  
      const QString sensorPathPrefix = "heartrateMonitor";
 diff --git a/daemon/sensorPlugins/stepCounter.cpp b/daemon/sensorPlugins/stepCounter.cpp
-index d2999ab..a926d1c 100644
+index d2999ab..b7c61a6 100644
 --- a/daemon/sensorPlugins/stepCounter.cpp
 +++ b/daemon/sensorPlugins/stepCounter.cpp
-@@ -32,10 +32,11 @@ StepCounterPlugin::StepCounterPlugin(QObject* parent, int initInterval, bool dae
+@@ -26,16 +26,17 @@
+ StepCounterPlugin::StepCounterPlugin(QObject* parent, int initInterval, bool daemonFresh)
+     : QObject(parent)
+ {
+-    interval = initInterval;
++    interval = qMax(initInterval, 1000);
+ 
+     stepcounterSensor = new QStepCounterSensor(this);
      stepcounterSensor->start();
  
      qDebug() << "step counter sensor is enabled. interval is (ms) " << interval;
@@ -295,7 +329,16 @@ index d2999ab..a926d1c 100644
      QDateTime currDateTime = QDateTime::currentDateTime();
  
      setupFilePath(sensorPathPrefix);
-@@ -59,17 +60,23 @@ void StepCounterPlugin::timeUpdate()
+@@ -55,21 +56,32 @@ StepCounterPlugin::StepCounterPlugin(QObject* parent, int initInterval, bool dae
+     m_settings->sync();
+ }
+ 
++StepCounterPlugin::~StepCounterPlugin()
++{
++    activity->stop(); // deleting the activity does not end its keepalive
++}
++
+ void StepCounterPlugin::timeUpdate()
  {
      QDateTime currDateTime = QDateTime::currentDateTime();
      uint elapsed = currDateTime.toMSecsSinceEpoch() - lastRecordTime.toMSecsSinceEpoch();
@@ -325,10 +368,10 @@ index d2999ab..a926d1c 100644
      qDebug() << "stepcounter interval recording";
      int rawSteps = stepcounterSensor->reading()->steps();
 diff --git a/daemon/sensorPlugins/stepCounter.h b/daemon/sensorPlugins/stepCounter.h
-index 0c639e4..836949d 100644
+index 0c639e4..51ea4ce 100644
 --- a/daemon/sensorPlugins/stepCounter.h
 +++ b/daemon/sensorPlugins/stepCounter.h
-@@ -18,6 +18,7 @@
+@@ -18,12 +18,13 @@
  #include <QSettings>
  
  #include <QtSensors/QStepCounterSensor>
@@ -336,6 +379,13 @@ index 0c639e4..836949d 100644
  
  class StepCounterPlugin : public QObject {
      Q_OBJECT
+ public:
+     explicit StepCounterPlugin(QObject* parent = 0, int initInterval = 600000, bool daemonFresh = false);
+-    virtual ~StepCounterPlugin() {};
++    virtual ~StepCounterPlugin();
+ 
+     void timeUpdate();
+ 
 @@ -31,9 +32,10 @@ public slots:
      void triggerRecording();
  
