@@ -913,11 +913,26 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   sensorlogd stops the heart-rate sensor only after a reading of medium or high accuracy; off the skin the sensor
   sends no events at all (sensorfwd's last reading stays at timestamp 0), so it stays on until the daemon stops. It
   takes no wake lock and times its samples with QTimer, which does not run while the watch sleeps: worn, the sensor
-  can also be left on across a suspend until the next wakeup. Also seen: about 10 s after sensorlogd starts,
-  sensorfwd drops one session each for heart rate and steps ("Socket connection for session N hasn't been
-  estabilished"), while the hub keeps both sensors on; whether data reaches sensorlogd is not checked yet (needs
-  the watch worn). sensorlogd is masked for the user session (`systemctl --user mask asteroid-sensorlogd`), because
-  the package starts it with the session. A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
+  can also be left on across a suspend until the next wakeup. About 10 s after sensorlogd starts, sensorfwd drops
+  one session each for heart rate and steps ("Socket connection for session N hasn't been estabilished"); harmless:
+  with sensorfwd at `--log-level=debug` the dropped sessions are the ones each sensorfw plugin's `Init()` requests
+  inside the client's `loadPlugin` D-Bus call, which sensorfwd then counts as the client's and waits for a socket
+  that never comes; the client's own sessions connect, start the sensors and run until it exits. Whether readings
+  reach sensorlogd when worn is not checked yet. sensorlogd is masked for the user session (`systemctl --user mask
+  asteroid-sensorlogd`), because the package starts it with the session.
+- **sensorlogd can wake the watch for its recordings, and give up on heart rate** (2026-12-14). Built from source by
+  `tools/build-sensorlogd.sh` (at the feed's commit: the same 117 imported symbols and libraries as the feed's
+  binary, and it runs the same). nemo-keepalive's `BackgroundActivity` (libkeepalive → dsme's iphb, as
+  asteroid-launcher's low-battery reminder uses it) wakes mooneye from suspend: `probes/keepalive-wake.cpp`, 6 waits
+  of 60–75 s under fake_unplug, woke every 76.0 s with 71.9 s of each spent suspended. A first try read 0 s
+  suspended (the charger kept the watch awake), a second never started (its root script slept 20 s without a wake
+  lock, which took 15 min of suspends). Local branch `mooneye-hr-keepalive` of asteroid-sensorlogd (on upstream
+  master 41be821, not published): a `BackgroundActivity` per sensor replaces the QTimers and keeps the watch awake
+  while a recording runs; a heart-rate recording gives up after `heartrateSensor/timeout` ms (default 30000);
+  `resetup()` deletes the plugins it replaces (it made a second set next to the first). `probes/sensorlogd-wake.sh`
+  (15:13–15:28, not worn, intervals 2 min, under fake_unplug): 12 suspends; steps recorded every 133 s and five
+  heart-rate recordings, each "no heartrate reading accurate enough within 30000 ms, not recording", then the hub
+  showed heart rate off (`0x8008000`) with the step counter on. A first run (12:32) is not used: fake_unplug was set to 1200 s, the run
   took 30 min, and charging came back during round 2.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
