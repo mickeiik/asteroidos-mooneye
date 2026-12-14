@@ -1,0 +1,353 @@
+From ccf921c90b43491fb134988d2c45424c5e28568d Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 15:30:44 +0100
+Subject: [PATCH] Wake the watch for recordings and give up on heart rate after
+ a timeout
+
+The recordings were timed with QTimer, which does not run while the
+watch is suspended, so they only happened when something else woke it.
+A BackgroundActivity (nemo-keepalive, as asteroid-launcher's battery
+notifier uses) now wakes the watch for each one and keeps it awake
+until it ends.
+
+The heart rate sensor was stopped only after a reading of medium or
+high accuracy. Off the wrist the sensor sends nothing, so it stayed on;
+on a TicWatch E/S (mooneye) that is about 6.8 mA. A recording now gives
+up after heartrateSensor/timeout ms (default 30000).
+
+resetup() created a second set of plugins next to the first, and
+connected the display signal again; the old plugins kept their sensors
+and timers. setup() now deletes them first, and the D-Bus interface and
+settings are made once.
+---
+ CMakeLists.txt                           |  1 +
+ common.h                                 |  4 ++
+ daemon/CMakeLists.txt                    |  1 +
+ daemon/logger.cpp                        | 31 +++++++++-----
+ daemon/logger.h                          |  6 +--
+ daemon/sensorPlugins/heartrateSensor.cpp | 54 +++++++++++++++++-------
+ daemon/sensorPlugins/heartrateSensor.h   | 10 ++++-
+ daemon/sensorPlugins/stepCounter.cpp     | 25 +++++++----
+ daemon/sensorPlugins/stepCounter.h       |  4 +-
+ 9 files changed, 95 insertions(+), 41 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 329ed82..60f9b38 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -18,6 +18,7 @@ include(Asteroid6CMakeSettings)
+ 
+ find_package(Qt6 COMPONENTS Core DBus Qml Sensors REQUIRED)
+ pkg_check_modules(mlite6 REQUIRED mlite6)
++pkg_check_modules(keepalive REQUIRED IMPORTED_TARGET keepalive)
+ 
+ add_subdirectory(daemon)
+ add_subdirectory(qmlplugin)
+diff --git a/common.h b/common.h
+index 52c095a..898f7b3 100644
+--- a/common.h
++++ b/common.h
+@@ -19,4 +19,8 @@ QString sensorDirPath(QString prefix);
+ void fileAddRecord(QString sensorPrefix, QString logdata, QDateTime recordTime = QDateTime::currentDateTime()); //adds a record to today's log file for the given sensor
+ void setupFilePath(QString sensorPrefix); //sets up the paths for sensors to write into
+ 
++// How much later than asked a recording's wakeup may come [s], so that the system can wake once for several
++// wakeups (the same slack as asteroid-launcher's)
++const int WAKEUP_SLACK = 12;
++
+ #endif //SENSORLOGD_COMMON_H
+diff --git a/daemon/CMakeLists.txt b/daemon/CMakeLists.txt
+index 432122b..ea7ee27 100644
+--- a/daemon/CMakeLists.txt
++++ b/daemon/CMakeLists.txt
+@@ -22,6 +22,7 @@ target_link_libraries(
+         Qt::Qml
+         Qt::Sensors
+         ${mlite6_LIBRARIES}
++        PkgConfig::keepalive
+ )
+ target_include_directories(sensorlogd PRIVATE ${mlite6_INCLUDE_DIRS})
+ install(TARGETS sensorlogd DESTINATION bin)
+diff --git a/daemon/logger.cpp b/daemon/logger.cpp
+index e9fefdb..63c4453 100644
+--- a/daemon/logger.cpp
++++ b/daemon/logger.cpp
+@@ -30,12 +30,30 @@ Logger::Logger(QObject *parent)  :
+     QObject(parent){
+     if(!QDBusConnection::sessionBus().registerService("org.asteroid.sensorlogd.logger")) qDebug() << "failed to register service";
+     if(!QDBusConnection::sessionBus().registerObject("/org/asteroid/sensorlogd/logger", this, QDBusConnection::ExportAllContents)) qDebug() << "failed to register object";
++
++    m_iface = new QDBusInterface("com.nokia.mce","/com/nokia/mce/signal", "com.nokia.mce.signal", QDBusConnection::systemBus(), this);
++    if(!m_iface->isValid()) {
++	    qDebug() << "interface is not valid";
++	    qDebug() << m_iface->lastError();
++    }
++    if(connect(m_iface, SIGNAL(display_status_ind(QString)), this, SLOT(displayOn(QString)))) { //this fires when the display turns on
++	    qDebug() << "connected display_status signal to slot";
++    }
++    settings = new QSettings(this);
+     this->setup();
+ }
+ 
+ void Logger::setup() {
+-    m_iface = new QDBusInterface("com.nokia.mce","/com/nokia/mce/signal", "com.nokia.mce.signal", QDBusConnection::systemBus());
+-    settings = new QSettings;
++    // A second setup (resetup, after a settings change) replaces the plugins: the old ones would keep their sensors
++    // on and their wakeups armed next to the new ones.
++    delete m_heartrateSensor;
++    m_heartrateSensor = nullptr;
++    delete m_stepCounter;
++    m_stepCounter = nullptr;
++    delete m_barometerSensor;
++    m_barometerSensor = nullptr;
++
++    settings->sync(); // the settings may have been changed by another process
+     daemonFresh = getDaemonFresh();
+ 
+     heartrateSensorEnabled = this->settings->value("heartrateSensor/enabled",true).toBool();
+@@ -44,7 +62,7 @@ void Logger::setup() {
+ 
+ //intialise HRM
+     if (heartrateSensorEnabled) {
+-        m_heartrateSensor = new HeartrateSensorPlugin(this,settings->value("heartrateSensor/interval",600000).toInt());
++        m_heartrateSensor = new HeartrateSensorPlugin(this,settings->value("heartrateSensor/interval",600000).toInt(),settings->value("heartrateSensor/timeout",30000).toInt());
+     }
+ 
+ //initialise step counter
+@@ -57,13 +75,6 @@ void Logger::setup() {
+         m_barometerSensor = new BarometerSensorPlugin(this,settings->value("barometer/interval",600000).toInt());
+     }
+ 
+-    if(!m_iface->isValid()) {
+-	    qDebug() << "interface is not valid";
+-	    qDebug() << m_iface->lastError();
+-    }
+-    if(connect(m_iface, SIGNAL(display_status_ind(QString)), this, SLOT(displayOn(QString)))) { //this fires when the display turns on
+-	    qDebug() << "connected display_status signal to slot";
+-    }
+     qDebug() << "sensorlogd setup complete";
+     this->triggerRecording();
+ }
+diff --git a/daemon/logger.h b/daemon/logger.h
+index 69affda..8a4765e 100644
+--- a/daemon/logger.h
++++ b/daemon/logger.h
+@@ -40,11 +40,11 @@ private slots:
+ private:
+     QDBusInterface *m_iface;
+     bool heartrateSensorEnabled = false;
+-    HeartrateSensorPlugin *m_heartrateSensor;
++    HeartrateSensorPlugin *m_heartrateSensor = nullptr;
+     bool stepCounterEnabled = false;
+-    StepCounterPlugin *m_stepCounter;
++    StepCounterPlugin *m_stepCounter = nullptr;
+     bool barometerEnabled = false;
+-    BarometerSensorPlugin *m_barometerSensor;
++    BarometerSensorPlugin *m_barometerSensor = nullptr;
+     bool daemonFresh;
+     QSettings *settings;
+     bool getDaemonFresh();
+diff --git a/daemon/sensorPlugins/heartrateSensor.cpp b/daemon/sensorPlugins/heartrateSensor.cpp
+index d03703c..40712ff 100644
+--- a/daemon/sensorPlugins/heartrateSensor.cpp
++++ b/daemon/sensorPlugins/heartrateSensor.cpp
+@@ -20,41 +20,51 @@
+ 
+ #include "heartrateSensor.h"
+ 
+-HeartrateSensorPlugin::HeartrateSensorPlugin(QObject *parent, int initInterval)  :
++HeartrateSensorPlugin::HeartrateSensorPlugin(QObject *parent, int initInterval, int initTimeout)  :
+     QObject(parent){
+     interval = initInterval;
+-
+     hrmSensor = new QHrmSensor(this);
+     connect(hrmSensor,SIGNAL(readingChanged()),this,SLOT(finishRecording()));
+-
+     setupFilePath(sensorPathPrefix);
++    qDebug() << "heartrate sensor is enabled. interval is (ms) " << interval << " timeout is (ms) " << initTimeout;
+ 
+-    qDebug() << "heartrate sensor is enabled. interval is (ms) " << interval;
+-    recordIntervalTimer = new QTimer(this);
+-    connect(recordIntervalTimer,SIGNAL(timeout()),this,SLOT(triggerRecording()));
+-    recordIntervalTimer->setSingleShot(true);
+-    recordIntervalTimer->start(interval);
++    // A recording gives up after the timeout: off the wrist the sensor sends nothing, and it would stay on.
++    timeoutTimer = new QTimer(this);
++    timeoutTimer->setSingleShot(true);
++    timeoutTimer->setInterval(initTimeout);
++    connect(timeoutTimer,SIGNAL(timeout()),this,SLOT(recordingTimedOut()));
++
++    // The activity wakes the watch from suspend for each recording and keeps it awake until the recording ends.
++    activity = new BackgroundActivity(this);
++    activity->setWakeupRange(interval / 1000, interval / 1000 + WAKEUP_SLACK);
++    connect(activity,SIGNAL(running()),this,SLOT(startRecording()));
++    activity->wait();
+     lastRecordTime = QDateTime::currentDateTime();
+ }
+ 
+ void HeartrateSensorPlugin::timeUpdate() {
+-    uint elapsed = QDateTime::currentMSecsSinceEpoch() - lastRecordTime.toMSecsSinceEpoch();
+-    qDebug() << "time until next steps recording" << recordIntervalTimer->remainingTime() << " elapsed = " << elapsed << " lastRecordTime " << lastRecordTime.toMSecsSinceEpoch();
+-    if (elapsed > interval) { //if too much time has passed, reset the timer and record
++    // The activity's wakeup counts time spent in suspend, so only a recording that is overdue needs starting here.
++    qint64 elapsed = lastRecordTime.msecsTo(QDateTime::currentDateTime());
++    qDebug() << "heartrate: elapsed since last recording " << elapsed << " recording now " << activity->isRunning();
++    if (!activity->isRunning() && elapsed > interval)
+         triggerRecording();
+-        lastRecordTime = QDateTime::currentDateTime();
+-    } else { //otherwise, restart the timer and compensate for time spent in suspend
+-        recordIntervalTimer->start(interval - elapsed);
+-    }
+ }
+ 
+ void HeartrateSensorPlugin::triggerRecording() {
++    if (activity->isRunning()) // a recording is under way
++        return;
++    activity->run();
++}
++
++void HeartrateSensorPlugin::startRecording() {
+     qDebug() << "heartrate interval recording";
+-    recordIntervalTimer->start(interval);
+     hrmSensor->start();
++    timeoutTimer->start();
+ }
+ 
+ void HeartrateSensorPlugin::finishRecording() {
++    if (!activity->isRunning()) // a reading that arrived after the recording ended
++        return;
+     qDebug() << "bpm update received";
+     int bpm = hrmSensor->reading()->bpm();
+     qDebug() << QDateTime::currentDateTime().toString("hh:mm:ss") << " : " << bpm << hrmSensor->status() << hrmSensor->isActive();
+@@ -63,5 +73,17 @@ void HeartrateSensorPlugin::finishRecording() {
+         return;
+     }
+     fileAddRecord(sensorPathPrefix,QString::number(bpm));
++    endRecording();
++}
++
++void HeartrateSensorPlugin::recordingTimedOut() {
++    qDebug() << "no heartrate reading accurate enough within (ms) " << timeoutTimer->interval() << ", not recording";
++    endRecording();
++}
++
++void HeartrateSensorPlugin::endRecording() {
++    timeoutTimer->stop();
+     hrmSensor->stop();
++    lastRecordTime = QDateTime::currentDateTime();
++    activity->wait();
+ }
+diff --git a/daemon/sensorPlugins/heartrateSensor.h b/daemon/sensorPlugins/heartrateSensor.h
+index 7788d7e..9ff991a 100644
+--- a/daemon/sensorPlugins/heartrateSensor.h
++++ b/daemon/sensorPlugins/heartrateSensor.h
+@@ -17,12 +17,13 @@
+ #include <QTimer>
+ 
+ #include <QtSensors/QHrmSensor>
++#include <keepalive/backgroundactivity.h>
+ 
+ class HeartrateSensorPlugin : public QObject
+ {
+     Q_OBJECT
+ public:
+-    explicit HeartrateSensorPlugin(QObject *parent = 0, int initInterval = 600000);
++    explicit HeartrateSensorPlugin(QObject *parent = 0, int initInterval = 600000, int initTimeout = 30000);
+     virtual ~HeartrateSensorPlugin() {};
+ 
+     void timeUpdate();
+@@ -31,12 +32,17 @@ public slots:
+     void triggerRecording();
+ 
+ private slots:
++    void startRecording();
+     void finishRecording();
++    void recordingTimedOut();
+ 
+ private:
++    void endRecording();
++
+     QDateTime lastRecordTime;
+     int interval;
+-    QTimer *recordIntervalTimer;
++    QTimer *timeoutTimer;
++    BackgroundActivity *activity;
+     QHrmSensor *hrmSensor;
+ 
+     const QString sensorPathPrefix = "heartrateMonitor";
+diff --git a/daemon/sensorPlugins/stepCounter.cpp b/daemon/sensorPlugins/stepCounter.cpp
+index d2999ab..a926d1c 100644
+--- a/daemon/sensorPlugins/stepCounter.cpp
++++ b/daemon/sensorPlugins/stepCounter.cpp
+@@ -32,10 +32,11 @@ StepCounterPlugin::StepCounterPlugin(QObject* parent, int initInterval, bool dae
+     stepcounterSensor->start();
+ 
+     qDebug() << "step counter sensor is enabled. interval is (ms) " << interval;
+-    recordIntervalTimer = new QTimer(this);
+-    connect(recordIntervalTimer, SIGNAL(timeout()), this, SLOT(triggerRecording()));
+-    recordIntervalTimer->setSingleShot(true);
+-    recordIntervalTimer->start(interval);
++    // The activity wakes the watch from suspend for each recording.
++    activity = new BackgroundActivity(this);
++    activity->setWakeupRange(interval / 1000, interval / 1000 + WAKEUP_SLACK);
++    connect(activity, SIGNAL(running()), this, SLOT(triggerRecording()));
++    activity->wait();
+     QDateTime currDateTime = QDateTime::currentDateTime();
+ 
+     setupFilePath(sensorPathPrefix);
+@@ -59,17 +60,23 @@ void StepCounterPlugin::timeUpdate()
+ {
+     QDateTime currDateTime = QDateTime::currentDateTime();
+     uint elapsed = currDateTime.toMSecsSinceEpoch() - lastRecordTime.toMSecsSinceEpoch();
+-    qDebug() << "time until next steps recording" << recordIntervalTimer->remainingTime() << " elapsed = " << elapsed << " lastRecordTime " << lastRecordTime.toMSecsSinceEpoch();
++    qDebug() << "steps: elapsed = " << elapsed << " lastRecordTime " << lastRecordTime.toMSecsSinceEpoch();
+     if (lastRecordTime.date() != currDateTime.date()) { // a day boundary cannot wait for the interval
+         triggerRecording();
+-    } else if (elapsed > interval) { // if too much time has passed, reset the timer and record
++    } else if (elapsed > interval) { // if too much time has passed, record
+         triggerRecording();
+-    } else { // otherwise, restart the timer and compensate for time spent in suspend
+-        recordIntervalTimer->start(interval - elapsed);
+-    }
++    } // otherwise the activity's wakeup, which counts time spent in suspend, is still to come
+ }
+ 
+ void StepCounterPlugin::triggerRecording()
++{
++    record();
++    // After a wakeup this arms the next one, an interval from now. After a recording on a display-on the activity
++    // is already waiting, and wait() leaves its wakeup as it was.
++    activity->wait();
++}
++
++void StepCounterPlugin::record()
+ {
+     qDebug() << "stepcounter interval recording";
+     int rawSteps = stepcounterSensor->reading()->steps();
+diff --git a/daemon/sensorPlugins/stepCounter.h b/daemon/sensorPlugins/stepCounter.h
+index 0c639e4..836949d 100644
+--- a/daemon/sensorPlugins/stepCounter.h
++++ b/daemon/sensorPlugins/stepCounter.h
+@@ -18,6 +18,7 @@
+ #include <QSettings>
+ 
+ #include <QtSensors/QStepCounterSensor>
++#include <keepalive/backgroundactivity.h>
+ 
+ class StepCounterPlugin : public QObject {
+     Q_OBJECT
+@@ -31,9 +32,10 @@ public slots:
+     void triggerRecording();
+ 
+ private:
++    void record();
+     QDateTime lastRecordTime;
+     int interval;
+-    QTimer *recordIntervalTimer;
++    BackgroundActivity *activity;
+     QStepCounterSensor *stepcounterSensor;
+     int m_stepsOffset = 0;
+     int m_consecutiveRefusals = 0;
+-- 
+2.56.1
+

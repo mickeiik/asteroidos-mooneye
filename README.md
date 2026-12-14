@@ -36,6 +36,7 @@ first, and the integration is chosen afterwards from what actually works.
 | `kernel-patches/` | our kernel changes, `git format-patch` from `src/kernel-mooneye`; `kernel-patches/debug/` are measurement-only (counters, raw firmware commands), not for a release kernel |
 | `mce-patches/` | our mce changes on top of AsteroidOS's, `git format-patch` from `src/mce-src/mce`; `tools/build-mce-display.sh` builds the display module with them (called by `build-rootfs.sh`) |
 | `hwc-patches/` | our changes to the compositor's Qt platform plugin (qt5-qpa-hwcomposer-plugin) on top of AsteroidOS's, `git format-patch` from `src/hwc-src/qpa`; `tools/build-hwc-plugin.sh` builds `libhwcomposer.so` with them (called by `build-rootfs.sh`) |
+| `sensorlogd-patches/` | our asteroid-sensorlogd changes on top of upstream master, `git format-patch` from `src/sensorlogd-src/sensorlogd` (branch `mooneye-hr-keepalive`); `tools/build-sensorlogd.sh` builds the daemon. Not published, not in the image |
 | `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM and stock context files, and the kernel source; not in git |
 | `local/devices.env` | this watch's and phone's addresses and serial, which the README and scripts write as `<watch-bt-address>`, `<phone-bt-address>`, …; not in git. Probes on the watch read the phone's address from `/home/ceres/.config/mooneye-probes.env` (`PHONE=…`) |
 
