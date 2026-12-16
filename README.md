@@ -812,7 +812,12 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   OpConfig `0x25D8` (gauge sleep off) and Deadband 1 mA, read back with valid checksums, and left CONFIG UPDATE with
   `EXIT_CFGUPDATE` (no OCV measurement, StateOfCharge not resimulated: 271 → 270 mAh). These live in the gauge's RAM:
   kept across watch reboots, reset when the battery is disconnected. Defaults to write back: `64:0:2:0x25F8`,
-  `107:1:1:5`.
+  `107:1:1:5`. Restored on 2026-12-16 22:37 with a kernel carrying `CONFIG_I2C_CHARDEV=y` booted from RAM
+  (`images/build/boot-i2c.img`, build #43, not flashed; `boot` stays at the flashed #42): before, subclass 64 block 0
+  was `25 d8`, subclass 107 offset 1 was `01`; wrote `64:0:2:0x25F8` and `107:1:1:5` with readback and valid checksums,
+  exited config update and sealed. Rebooted back to #42 afterwards; sensorlogd active and the charger full. To measure
+  low currents again, write `64:0:2:0x25D8` and `107:1:1:1` on this RAM kernel (`probes/gauge-dm` built at
+  `images/build/gauge-dm`).
 - **Nothing wakes the watch while the phone is quiet.** Wi-Fi off, always-on face off, phone connected: one
   suspend of 1797 s (22:05:33 → 22:35:30, mce `time skip`), ended by the cradle.
 - **Asleep, it draws 4.5 mA** (`/tmp/floor.sh` in the session: off the cradle, lying still, currlog every 30 s for
