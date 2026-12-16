@@ -889,6 +889,14 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   link was at 498.75 ms, with the watch asleep (`l2cap_le_param` active once per round). The phone took 2.5 min to
   reconnect after each `bluetoothctl disconnect`, and longer than the 5 min in round 3. A notification from
   Gadgetbridge (156-byte write over a 20-byte MTU) vibrated the watch well under a second after Gadgetbridge sent it.
+- **Longer connection intervals break the Gadgetbridge link** (`probes/interval-long-ab.sh`, 2026-12-16 21:21–21:55,
+  build #42, on the cradle under fake_unplug, sensorlogd stopped). Asking for 640-800 (phone picked 798 = 0.9975 s):
+  the link came up at 21:38:28 and Android disconnected it at 21:39:21 (`gatt_rsp_timeout`, failed characteristic
+  `00005001`), then did not reconnect within 6 min. Asking for 1520-1900 (phone picked 1899 = 2.374 s): links came up
+  and dropped repeatedly about every 30 s (`bluetoothctl info` showed not connected at both phase ends; the 5 s
+  supervision timeout is barely above 2 × 2.374 s). At 320-400 (498.75 ms) the link held for the whole phase and
+  restored in 67–94 s after a drop. So the 400–500 ms default stays; the cost at 0.9975 s or 2.374 s could not be
+  measured with a held link. Link and kernel parameters were restored to 320-400 / latency 0.
 - **The heart-rate sensor's rails are not the floor, and must stay on** (`probes/hr-rail-ab.sh`, 2026-12-14
   10:00–10:26, build #42, on the cradle under fake_unplug, S10+ connected). The sensor hub driver turns on VCN33 (3.3
   V, through its BT enable bit, "hrsensorcore") and VGP3 (1.8 V, "hrsensorio") in `CWMCU_probe` and never turns them
