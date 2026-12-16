@@ -1036,6 +1036,11 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   was high for its first minutes because the launcher's nightstand delay after an unplug counts awake time only and
   left the dim face on; holding the wake lock 8 s before the first phase lets the 5 s delay expire. Registers were
   restored (`0502 c001`, status 1).
+- **Idle `mnld` (GPS daemon) costs nothing measurable asleep** (`probes/daemons-ab.sh`, 2026-12-16 21:08–21:18,
+  build #42, on the cradle under `fake_unplug`, sensorlogd stopped, 8 s wake lock and 60 s settle before the first
+  phase). Quiet currlog samples: normal −2.40 ± 0.24 mA (n 5), `mnld` stopped (`setprop ctl.stop mnld`, pid gone)
+  −2.50 ± 0.29 (n 4), then `setprop ctl.stop rild` (rild did not stop, pid 349 stayed; −2.75 ± 0.25, n 4). No saving;
+  `mnld` was started again at the end. GPS while actually running was not measured.
 - **The ambient face costs about 3 mA asleep, and it outlives nightstand mode** (same run). The first link-up phase
   read −7 mA in all 8 samples. The panel had gone into ambient mode at 10:38:02 while on the cradle (nightstand
   sets always-on while charging); at 10:40:37 the fake unplug made the launcher set `use_low_power_mode` false, but
