@@ -56,6 +56,12 @@ mkdir -p "$STAGE/usr/lib/mce/modules"
 mkdir -p "$STAGE/usr/lib/plugins/platforms"
 "$HERE/tools/build-hwc-plugin.sh" "$STAGE/usr/lib/plugins/platforms/libhwcomposer.so"
 
+# asteroid-sensorlogd's daemon from the local branch (wakeups for recordings, heart-rate timeout, skip while
+# charging; see sensorlogd-patches/). Sources under src/sensorlogd-src, see tools/build-sensorlogd.sh; the user
+# unit is in overlay/ and is enabled below.
+mkdir -p "$STAGE/usr/bin"
+"$HERE/tools/build-sensorlogd.sh" "$STAGE/usr/bin/sensorlogd"
+
 # SELinux service contexts from the stock boot ramdisk, from tools/extract-stock-contexts.py.
 if [ -d "$HERE/images/stock-contexts" ]; then
     cp "$HERE"/images/stock-contexts/* "$STAGE/"
@@ -114,6 +120,7 @@ symlink $W/multi-user.target.wants/mooneye-wifi-on.service $W/mooneye-wifi-on.se
 symlink $W/multi-user.target.wants/mooneye-wifi-screen.service $W/mooneye-wifi-screen.service
 mkdir $W/timers.target.wants
 mkdir $W/sysinit.target.wants
+symlink /etc/systemd/user/basic.target.wants/asteroid-sensorlogd.service /usr/lib/systemd/user/asteroid-sensorlogd.service
 symlink $W/sysinit.target.wants/asteroid-launcher-ambient-fix.service ../asteroid-launcher-ambient-fix.service
 symlink $W/sysinit.target.wants/asteroid-flatmesh-still.service ../asteroid-flatmesh-still.service
 mkdir /data/bluetooth
@@ -132,7 +139,9 @@ echo "--- check"
 for p in /usr/sbin/mooneye-usb-net $W/mooneye-usb-net.service /etc/connman/main.conf \
     $W/multi-user.target.wants/mooneye-usb-net.service $W/usb-moded.service \
     /usr/sbin/wmt-wifi-nvram /usr/share/mooneye/nvram/WIFI /init.rc /plat_service_contexts \
-    /usr/libexec/hal-droid/system/lib/libselinux_stubs.so /etc/udev/rules.d/66-mooneye-audio.rules; do
+    /usr/libexec/hal-droid/system/lib/libselinux_stubs.so /etc/udev/rules.d/66-mooneye-audio.rules \
+    /usr/bin/sensorlogd /usr/lib/systemd/user/asteroid-sensorlogd.service \
+    /etc/systemd/user/basic.target.wants/asteroid-sensorlogd.service; do
     debugfs -R "stat $p" "$IMG" 2>/dev/null | head -1 | sed "s|^|$p: |"
 done
 e2fsck -fn "$IMG" >/dev/null && echo "fsck: clean"

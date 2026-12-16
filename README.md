@@ -36,7 +36,7 @@ first, and the integration is chosen afterwards from what actually works.
 | `kernel-patches/` | our kernel changes, `git format-patch` from `src/kernel-mooneye`; `kernel-patches/debug/` are measurement-only (counters, raw firmware commands), not for a release kernel |
 | `mce-patches/` | our mce changes on top of AsteroidOS's, `git format-patch` from `src/mce-src/mce`; `tools/build-mce-display.sh` builds the display module with them (called by `build-rootfs.sh`) |
 | `hwc-patches/` | our changes to the compositor's Qt platform plugin (qt5-qpa-hwcomposer-plugin) on top of AsteroidOS's, `git format-patch` from `src/hwc-src/qpa`; `tools/build-hwc-plugin.sh` builds `libhwcomposer.so` with them (called by `build-rootfs.sh`) |
-| `sensorlogd-patches/` | our asteroid-sensorlogd changes on top of upstream master, `git format-patch` from `src/sensorlogd-src/sensorlogd` (branch `mooneye-hr-keepalive`); `tools/build-sensorlogd.sh` builds the daemon. Not published, not in the image |
+| `sensorlogd-patches/` | our asteroid-sensorlogd changes on top of upstream master, `git format-patch` from `src/sensorlogd-src/sensorlogd` (branch `mooneye-hr-keepalive`); `tools/build-sensorlogd.sh` builds the daemon and `tools/build-rootfs.sh` puts it in the image as the enabled user service `asteroid-sensorlogd`. Not published |
 | `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM and stock context files, and the kernel source; not in git |
 | `local/devices.env` | this watch's and phone's addresses and serial, which the README and scripts write as `<watch-bt-address>`, `<phone-bt-address>`, …; not in git. Probes on the watch read the phone's address from `/home/ceres/.config/mooneye-probes.env` (`PHONE=…`) |
 
@@ -964,6 +964,11 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   hub's enabled list stayed `0x8000000` (heart-rate bit 4 off). Under `fake_unplug` (45 s) two recordings started
   and gave up after 2 s, the hub showed heart rate off afterwards, and the cycle after the fake unplug ended
   skipped heart rate again.
+- **The image ships the patched sensorlogd and starts it as a user service** (2026-12-16). `tools/build-rootfs.sh`
+  builds the daemon from `src/sensorlogd-src/sensorlogd` with `tools/build-sensorlogd.sh` into `/usr/bin/sensorlogd`;
+  `overlay/usr/lib/systemd/user/asteroid-sensorlogd.service` is enabled by a symlink in
+  `/etc/systemd/user/basic.target.wants/`. Built rootfs `images/build/rootfs.simg` checked with debugfs: the
+  binary's sha256 matches the staged build, the unit and symlink are present, fsck is clean. Not flashed yet.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
   and back at 07:52:40; mce took it for a charger (`charger_state: off -> on`), turned the screen on for its charger
@@ -1114,7 +1119,7 @@ watch lifted off and put back by hand.
 | ADB on AsteroidOS | good | broken on the plain nightly; disabled in ours |
 | Wi-Fi | bad | **works** with our overlay: factory MAC, connects at boot, ping and HTTPS OK, stays connected through sleep. Power save on (as stock) since the firmware fix; without it the watch drew 60 mA vs about 6 mA with Wi-Fi off, see "Battery drain" |
 | Microphone, speaker | bad | **work** with our overlay: speaker heard, microphone records |
-| Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them. asteroid-sensorlogd from the feed records them but its heart-rate sampling never stops off the wrist (6.8 mA; masked). Our sensorlogd branch (`sensorlogd-patches/`) records both worn, through suspend, skips heart rate while charging (not in the image) |
+| Steps, heart rate | bad / missing | **hardware and HAL work** (measured); nothing in the image displays them. asteroid-sensorlogd from the feed records them but its heart-rate sampling never stops off the wrist (6.8 mA; masked). Our sensorlogd branch (`sensorlogd-patches/`) records both worn, through suspend, skips heart rate while charging; the image runs it as the user service `asteroid-sensorlogd` |
 | GPS | bad | **works** with our overlay: fix outdoors (4 m), orbit predictions downloaded. Nothing in AsteroidOS uses it |
 | Light sensor, NFC | missing | **not present**: no such sensor in the HAL, no NFC device or driver |
 
