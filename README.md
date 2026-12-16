@@ -1027,6 +1027,15 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   `e8120009`, event status `90100000`, wake source only the alarm (`0x20`). R13 bit 2 (`R13_CONN_APSRC_REQ`) and bit
   11 (`R13_CONN_STATE`) were clear in all phases. These registers are a snapshot at the edges of a sleep, so a
   clock request from the chip between them is not ruled out; the link's 2 mA is still unexplained.
+- **The USB PHY's VUSB LDO costs nothing measurable off the cradle** (`probes/vusb-ab.sh`, 2026-12-16 20:23–21:03,
+  build #42, on the cradle under `fake_unplug`, sensorlogd stopped). `mt_usb_init()` powers `LDO_VUSB` on at boot and
+  nothing powers it down (`mt_usb_exit()` does not; the charger detection only releases its own reference), so
+  DIGLDO_CON2 `0x502` bit 14 and `LDO_VUSB_STATUS` stay on off the cradle. Two rounds of turning bit 14 off
+  (`0502 8001`, status 0) against on (`0502 c001`, status 1), quiet currlog samples: on-1 −2.17 ± 0.17 mA (n 6),
+  off-1 −2.14 ± 0.14 (n 7), on-2 −2.50 ± 0.22 (n 6), off-2 −2.33 ± 0.21 (n 6): no saving, within noise. A first run
+  was high for its first minutes because the launcher's nightstand delay after an unplug counts awake time only and
+  left the dim face on; holding the wake lock 8 s before the first phase lets the 5 s delay expire. Registers were
+  restored (`0502 c001`, status 1).
 - **The ambient face costs about 3 mA asleep, and it outlives nightstand mode** (same run). The first link-up phase
   read −7 mA in all 8 samples. The panel had gone into ambient mode at 10:38:02 while on the cradle (nightstand
   sets always-on while charging); at 10:40:37 the fake unplug made the launcher set `use_low_power_mode` false, but
