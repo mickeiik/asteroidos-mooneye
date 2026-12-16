@@ -971,7 +971,12 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   binary's sha256 matches the staged build, the unit and symlink are present, fsck is clean. Not flashed yet. The
   same files were installed on the running watch (the old `~/.config/systemd/user` mask removed): after a reboot at
   18:34:23 the user service was active on its own, wrote its first step record at 18:34:25, and the hub enable was
-  `0x8008000` (heart rate bit 4 off on the charger), so the service is now enabled for daily use.
+  `0x8008000` (heart rate bit 4 off on the charger), so the service is now enabled for daily use. Service test
+  18:42:30–18:44:33 under `fake_unplug` (100 s, intervals 30 s, timeout 3 s, config restored and service restarted
+  afterwards): steps recorded at 18:42:30, 18:43:13 and 18:43:56 (43 s apart: 30 s interval + 13 s slack) while the
+  watch slept; the 18:43:56 heart-rate recording held an mce keepalive for 3067 ms and gave up (`no heartrate
+  reading accurate enough within (ms) 3000`), hub enable `0x8008000` afterwards; after the fake unplug ended the
+  next cycle logged `heartrate: charger connected, not recording`.
 - **Without a charger the gauge said "Charging", and mce lit the screen** (fixed by kernel patch 0013, build #38).
   On 2026-12-13 at 07:52:07, during blelat-ab.sh under fake_unplug, `bq27421-0/status` went Discharging → Charging
   and back at 07:52:40; mce took it for a charger (`charger_state: off -> on`), turned the screen on for its charger
