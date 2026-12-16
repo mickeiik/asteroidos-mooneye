@@ -36,7 +36,7 @@ first, and the integration is chosen afterwards from what actually works.
 | `kernel-patches/` | our kernel changes, `git format-patch` from `src/kernel-mooneye`; `kernel-patches/debug/` are measurement-only (counters, raw firmware commands), not for a release kernel |
 | `mce-patches/` | our mce changes on top of AsteroidOS's, `git format-patch` from `src/mce-src/mce`; `tools/build-mce-display.sh` builds the display module with them (called by `build-rootfs.sh`) |
 | `hwc-patches/` | our changes to the compositor's Qt platform plugin (qt5-qpa-hwcomposer-plugin) on top of AsteroidOS's, `git format-patch` from `src/hwc-src/qpa`; `tools/build-hwc-plugin.sh` builds `libhwcomposer.so` with them (called by `build-rootfs.sh`) |
-| `sensorlogd-patches/` | our asteroid-sensorlogd changes on top of upstream master, `git format-patch` from `src/sensorlogd-src/sensorlogd` (branch `mooneye-hr-keepalive`); `tools/build-sensorlogd.sh` builds the daemon and `tools/build-rootfs.sh` puts it in the image as the enabled user service `asteroid-sensorlogd`. Not published |
+| `sensorlogd-patches/` | our asteroid-sensorlogd changes on top of upstream master, `git format-patch` from `src/sensorlogd-src/sensorlogd` (branch `mooneye-hr-keepalive`); `tools/build-sensorlogd.sh` builds the daemon and `tools/build-rootfs.sh` puts it in the image as the enabled user service `asteroid-sensorlogd`. Not sent upstream |
 | `images/`, `backup/`, `src/` | downloads, builds, backups, this watch's NVRAM and stock context files, and the kernel source; not in git |
 | `local/devices.env` | this watch's and phone's addresses and serial, which the README and scripts write as `<watch-bt-address>`, `<phone-bt-address>`, …; not in git. Probes on the watch read the phone's address from `/home/ceres/.config/mooneye-probes.env` (`PHONE=…`) |
 
@@ -928,7 +928,7 @@ phone does location), screen off with tilt-to-wake instead of the always-on face
   of 60–75 s under fake_unplug, woke every 76.0 s with 71.9 s of each spent suspended. A first try read 0 s
   suspended (the charger kept the watch awake), a second never started (its root script slept 20 s without a wake
   lock, which took 15 min of suspends). Local branch `mooneye-hr-keepalive` of asteroid-sensorlogd (on upstream
-  master 41be821, not published): a `BackgroundActivity` per sensor replaces the QTimers and keeps the watch awake
+  master 41be821, not sent upstream): a `BackgroundActivity` per sensor replaces the QTimers and keeps the watch awake
   while a recording runs; a heart-rate recording gives up after `heartrateSensor/timeout` ms (default 30000);
   `resetup()` deletes the plugins it replaces (it made a second set next to the first). An independent review
   (code only) found no path that leaves the sensor on or the watch awake past the timeout; after it, a deleted
