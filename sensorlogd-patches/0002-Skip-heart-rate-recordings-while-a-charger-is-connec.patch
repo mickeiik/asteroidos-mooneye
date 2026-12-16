@@ -1,0 +1,73 @@
+From 8a5adb7f84a1c61d581a98835c34eb349d2e4eaa Mon Sep 17 00:00:00 2001
+From: mickeiik <mickeiik@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 03:26:20 +0100
+Subject: [PATCH 2/2] Skip heart rate recordings while a charger is connected
+
+A watch on a charger cannot be worn, so the sensor has nobody to read.
+Off the wrist it sends nothing, and a recording keeps the sensor and the
+watch awake for its whole timeout. A recording now ends at once, without
+starting the sensor, when a mains, USB or wireless power supply is
+online. Its wakeup keeps its place in the cycle, so the step counter's
+wakeup stays in the same window.
+---
+ daemon/sensorPlugins/heartrateSensor.cpp | 29 +++++++++++++++++++++++-
+ 1 file changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/daemon/sensorPlugins/heartrateSensor.cpp b/daemon/sensorPlugins/heartrateSensor.cpp
+index 1892c73..9aa6c32 100644
+--- a/daemon/sensorPlugins/heartrateSensor.cpp
++++ b/daemon/sensorPlugins/heartrateSensor.cpp
+@@ -10,6 +10,8 @@
+ 
+ 
+ #include <QDateTime>
++#include <QDir>
++#include <QFile>
+ #include <QTimer>
+ #include <QtSensors/QHrmSensor>
+ #include <QDebug>
+@@ -20,6 +22,25 @@
+ 
+ #include "heartrateSensor.h"
+ 
++// On a charger the watch cannot be worn, so the sensor has nobody to read. The power supplies' "online" node is 1
++// only while a charger is connected (mains, USB or wireless), and follows fake_unplug on mooneye.
++static bool chargerConnected() {
++    const QStringList supplies = QDir("/sys/class/power_supply").entryList(QDir::Dirs | QDir::NoDotAndDotDot);
++    for (const QString &supply : supplies) {
++        QFile typeFile("/sys/class/power_supply/" + supply + "/type");
++        if (!typeFile.open(QIODevice::ReadOnly | QIODevice::Text))
++            continue;
++        QString type = QString::fromLatin1(typeFile.readAll()).trimmed();
++        if (type != "Mains" && type != "USB" && type != "Wireless")
++            continue;
++        QFile onlineFile("/sys/class/power_supply/" + supply + "/online");
++        if (onlineFile.open(QIODevice::ReadOnly | QIODevice::Text) &&
++            QString::fromLatin1(onlineFile.readAll()).trimmed() == "1")
++            return true;
++    }
++    return false;
++}
++
+ HeartrateSensorPlugin::HeartrateSensorPlugin(QObject *parent, int initInterval, int initTimeout)  :
+     QObject(parent){
+     interval = qMax(initInterval, 1000);
+@@ -65,8 +86,14 @@ void HeartrateSensorPlugin::triggerRecording() {
+ }
+ 
+ void HeartrateSensorPlugin::startRecording() {
+-    qDebug() << "heartrate interval recording";
+     recordingTime.start();
++    if (chargerConnected()) {
++        // Skip the sensor, but keep this wakeup's place in the cycle so the steps' wakeup stays the same.
++        qDebug() << "heartrate: charger connected, not recording";
++        endRecording();
++        return;
++    }
++    qDebug() << "heartrate interval recording";
+     hrmSensor->start();
+     timeoutTimer->start();
+ }
+-- 
+2.56.1
+

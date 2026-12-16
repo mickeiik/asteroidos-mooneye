@@ -1,8 +1,8 @@
 From 5b9ac992a3f216aa89e78dbd29be8aaa6115c765 Mon Sep 17 00:00:00 2001
 From: mickeiik <mickeiik@users.noreply.github.com>
 Date: Mon, 14 Dec 2026 15:30:44 +0100
-Subject: [PATCH] Wake the watch for heart rate and step recordings, and give
- up on heart rate after a timeout
+Subject: [PATCH 1/2] Wake the watch for heart rate and step recordings, and
+ give up on heart rate after a timeout
 
 Heart rate and step recordings were timed with QTimer, which does not
 run while the watch is suspended, so they only happened when something
